@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add opt-in PDF drawing layers and a Siwin viewer. OpenDocs parses each page,
+  and FigDraw renders its text through the shared glyph cache.
+
 - Report intrinsic text widths and glyph bounds without implicit font-size padding.
 
 - Add `NfInverseRectMaskContent` to cut a rounded rectangle out of a node's

@@ -211,6 +211,39 @@ scale. Changing either setting rebuilds the resource and may take time, while
 preserving pan and zoom. Coverage images for thin strokes use their own
 screen-dependent sizing.
 
+### PDF drawing layers
+
+Enable the `pdf` feature with `atlas install --keepFeatures --features:pdf`, then
+import `figdraw/pdfs/pdf`. OpenDocs reads PDF documents and page operators.
+FigDraw replays paths and embedded images into cropped image layers and draws text
+as ordinary FigDraw glyph nodes, in PDF paint order.
+
+```nim
+import figdraw/pdfs/pdf
+
+let doc = openPdfDocument("report.pdf")
+let page = doc.renderPdfPage(0)
+var list: RenderList
+list.addPdfPage(rect(16, 16, page.size.x, page.size.y), page)
+```
+
+Page indexes start at zero. `newPdfDocument` accepts PDF bytes in memory, and
+`pageSize` returns the cropped, rotated size in PDF points. Keep the page resource
+alive on its creating thread while drawing its nodes. Reuse it across frames,
+and set `longEdge` when you need a different raster resolution.
+
+`renderPdfPage` accepts a `resolveFont` callback that takes the PDF base font name
+and requested pixel size and returns a FigDraw `FontRef`. By default, it uses an
+embedded TrueType face when available and falls back to `Ubuntu.ttf`.
+
+The initial renderer handles paths, rectangular text clips, Form XObjects, and
+grayscale, RGB, stencil, and JPEG images. Unsupported drawing operations, including
+shadings, nonrectangular text clips, and stroked or vertical text, raise `PdfError`.
+
+With the `siwin` feature enabled, run `nim r examples/siwin_pdf.nim path/to/file.pdf`.
+Use Page Up and Page Down to change pages, drag to pan, scroll to zoom, and press
+`R` or Home to fit the page.
+
 ### Reusable primitive helpers
 
 The regular `figdraw` import exports `figEllipse`, `figCircle`, `figLine`, and

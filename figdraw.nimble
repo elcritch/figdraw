@@ -37,6 +37,8 @@ feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":
   requires "jsony"
+feature "pdf":
+  requires "gh:nimbase/opendocs#62f298f6df7433d7122303f6900196c7e5147861"
 feature "sdl2":
   requires "sdl2"
 feature "windy":
