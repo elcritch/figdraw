@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Draw plain SVG text through the normal FigDraw font layout and glyph cache
+  when the caller provides a font resolver.
+
 - Report intrinsic text widths and glyph bounds without implicit font-size padding.
 
 - Add `NfInverseRectMaskContent` to cut a rounded rectangle out of a node's

@@ -1,4 +1,6 @@
 import std/[math, unittest]
+from figdraw/common/fonttypes import arrangedGlyphs
+from figdraw/common/typefaces import FontRef, fontRef, hasFont, loadTypeface
 import figdraw/svgs/svg
 
 const mixedSvg = """
@@ -12,6 +14,46 @@ const mixedSvg = """
 """
 
 suite "SVG drawing layers":
+  test "shapes SVG text and preserves its baseline, width and paint order":
+    let markup = """
+<svg viewBox="0 0 160 60">
+  <rect x="0" y="0" width="160" height="60" fill="white"/>
+  <g transform="translate(5 4)" font-family="Ubuntu" font-size="16px" fill="red">
+    <text x="80" y="32" text-anchor="middle" textLength="60">A &amp; B</text>
+  </g>
+  <rect x="150" y="0" width="10" height="10" fill="blue"/>
+</svg>
+"""
+    expect SvgMtsdfError:
+      discard newSvgMtsdfResource(markup)
+    let typeface = loadTypeface("Ubuntu.ttf")
+    let svg = newSvgMtsdfResource(
+      markup,
+      resolveFont = proc(family: string, size: float32): FontRef =
+        check family == "Ubuntu"
+        check size == 16
+        fontRef(typeface, size),
+    )
+    require svg.layers.len == 3
+    check svg.layers[0].kind == slkRectangle
+    require svg.layers[1].kind == slkText
+    check svg.layers[2].kind == slkRectangle
+    let layer = svg.layers[1]
+    check layer.textBounds.w == 60
+    check layer.transform.tx == 55
+    check abs(layer.transform.ty + layer.textLayout.arrangedGlyphs[0].pos.y - 36) < 0.001
+    check layer.textLayout.arrangedGlyphs.len == 5
+    check layer.textLayout.arrangedGlyphs[2].rune.int == ord('&')
+    check hasFont(layer.textLayout.fonts[0].fontId)
+
+    var list: RenderList
+    let tint = fill(rgba(0, 100, 255, 255))
+    discard list.addSvgMtsdf(rect(0, 0, 160, 60), svg, tint)
+    require list.nodes.len == 6
+    require list.nodes[3].kind == nkText
+    check list.nodes[3].textLayout.spanColors[0] == tint
+    check layer.textLayout.spanColors[0] == fill(rgba(255, 0, 0, 255))
+
   test "preserves ordered paints, vector primitives and ellipse geometry":
     let svg = newSvgMtsdfResource(mixedSvg, longEdge = 64)
     check svg.size == vec2(80, 40)

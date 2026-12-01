@@ -1,11 +1,16 @@
 ## SVG paint resources adapted from Merenda.
 ## Covered by FigDraw's MIT license.
 
-import std/[hashes, math, strutils]
+import std/[hashes, math, strutils, tables]
 
 import pkg/pixie
 
 import ../fignodes
+from ../common/fonttypes import
+  fs, layoutContentSize, arrangedGlyphs, positions, selectionRects, bounding, maxSize,
+  minSize
+from ../common/fontutils import typeset
+from ../common/typefaces import FontRef, font, fontRef, fontId, getFigFont
 import ../utils/drawmeshes
 import ./[svgpathloader, svgfields, svgstrokes, svgraster]
 
@@ -33,6 +38,10 @@ type
     slkRasterGroup
     slkGroupStart
     slkGroupEnd
+    slkText
+
+  SvgFontResolver* = proc(family: string, size: float32): FontRef {.closure.}
+    ## Selects a registered font for the requested family and SVG pixel size.
 
   SvgPathSegmentKind* = enum
     spsLine
@@ -104,6 +113,9 @@ type
       groupOpacity*: float32 ## Opacity applied once to all layers until its group end.
     of slkGroupEnd:
       discard
+    of slkText:
+      textLayout*: GlyphArrangement
+      textBounds*: Rect
     of slkCircle, slkEllipse, slkRectangle:
       primitiveBounds*: Rect
       drawsFill*, drawsStroke*: bool
@@ -113,6 +125,7 @@ type
   SvgMtsdfResource* = object
     ## Reusable ordered vector and MTSDF layers generated from an SVG.
     layers*: seq[SvgLayer]
+    textFonts: Table[FontId, FontRef]
     elementCount*: Natural
     size*: Vec2
 
@@ -371,6 +384,73 @@ proc rasterPathLayer(
     ),
   )
 
+proc fitTextSpacing(layout: var GlyphArrangement, width, target: float32): float32 =
+  var gaps = 0
+  for index in 1 ..< layout.arrangedGlyphs.len:
+    if layout.arrangedGlyphs[index].cluster != layout.arrangedGlyphs[index - 1].cluster:
+      inc gaps
+  if gaps == 0:
+    return width
+  let step = (target - width) / gaps.float32
+  var shift = 0.0'f32
+  for index, glyph in layout.arrangedGlyphs.mpairs:
+    if index > 0 and glyph.cluster != layout.arrangedGlyphs[index - 1].cluster:
+      shift += step
+    glyph.pos.x += shift
+    glyph.rect.x += shift
+    layout.positions[index].x += shift
+    layout.selectionRects[index].x += shift
+  layout.maxSize.x = target
+  layout.minSize.x = target
+  layout.bounding.w = max(0.0'f32, layout.bounding.w + target - width)
+  layout.contentHash = !$(layout.contentHash !& hash(target))
+  target
+
+proc addSvgText(
+    resource: var SvgMtsdfResource,
+    element: ParsedSvgElement,
+    resolveFont: SvgFontResolver,
+) =
+  if resolveFont.isNil:
+    raiseSvgMtsdfError("SVG text requires a font resolver")
+  let text = element.text
+  let textFont = resolveFont(text.fontFamily, text.fontSize)
+  if textFont.isNil:
+    raiseSvgMtsdfError("SVG text font is unavailable: " & text.fontFamily)
+  let style = fs(textFont.font, fill(element.fillColor.rgba))
+  var layout =
+    typeset(rect(0, 0, 0, 0), [(style, text.value)], minContent = true, wrap = false)
+  if layout.arrangedGlyphs.len == 0:
+    return
+  resource.textFonts[textFont.fontId] = textFont
+  for glyphFont in layout.fonts:
+    if glyphFont.fontId notin resource.textFonts:
+      resource.textFonts[glyphFont.fontId] = fontRef(getFigFont(glyphFont.fontId))
+
+  let size = layout.layoutContentSize()
+  var width = size.x
+  var scaleX = 1.0'f32
+  if text.length > 0 and width > 0:
+    if text.scaleGlyphs:
+      scaleX = text.length / width
+      width = text.length
+    else:
+      width = layout.fitTextSpacing(width, text.length)
+  let x = text.origin.x - width * text.anchor
+  let y = text.origin.y - layout.arrangedGlyphs[0].pos.y
+  var transform = element.sourceTransform.toAffine()
+  transform.tx += transform.a * x + transform.c * y
+  transform.ty += transform.b * x + transform.d * y
+  transform.a *= scaleX
+  transform.b *= scaleX
+  resource.layers.add SvgLayer(
+    kind: slkText,
+    paint: element.fillColor,
+    transform: transform,
+    textLayout: move layout,
+    textBounds: rect(0, 0, width / scaleX, size.y),
+  )
+
 proc newSvgMtsdfResource*(
     svgData: string,
     name = "",
@@ -379,6 +459,7 @@ proc newSvgMtsdfResource*(
     pixelRange = DefaultSvgMtsdfPixelRange,
     adaptive = true,
     renderMode = srmMtsdf,
+    resolveFont: SvgFontResolver = nil,
 ): SvgMtsdfResource =
   ## Parses an SVG into ordered FigDraw vector strokes and MTSDF fill layers.
   ##
@@ -391,6 +472,8 @@ proc newSvgMtsdfResource*(
   ## `longEdge` document resolution; changing display size does not rerasterize.
   ## Opacity groups retain vector children and composite on the selected backend.
   ## Gradients, clip paths and masks use cached RGBA images.
+  ## With `resolveFont`, plain `<text>` elements use FigDraw's normal glyph layout.
+  ## Text supports solid fills, single positions, anchors, and `textLength`.
   ## Keep the resource alive while rendering its nodes, as with `ImageRef`.
   ## Image handles belong to the creating thread; transfer IDs across threads.
   ## `name` selects a cache identity; use distinct names for distinct resources.
@@ -425,7 +508,14 @@ proc newSvgMtsdfResource*(
           break
         result.layers.add SvgLayer(kind: slkGroupStart, groupOpacity: group.opacity)
       let firstLayer = result.layers.len
-      if rasterStart >= 0 or element.needsRaster():
+      if element.kind == sekText and rasterStart < 0:
+        result.addSvgText(element, resolveFont)
+        if result.layers.len > firstLayer:
+          inc result.elementCount
+        for closing in 0 ..< element.compositeGroupEnds:
+          result.layers.add SvgLayer(kind: slkGroupEnd)
+        inc index
+      elif rasterStart >= 0 or element.needsRaster():
         var last = index
         var keepEnds = 0
         if rasterStart >= 0:
@@ -442,6 +532,11 @@ proc newSvgMtsdfResource*(
             depth += parsed.elements[last].compositeGroupStarts.len
         let skipStarts =
           if rasterStart >= 0: rasterStart else: element.compositeGroupStarts.len
+        for rasterIndex in index .. last:
+          if parsed.elements[rasterIndex].kind == sekText:
+            raiseSvgMtsdfError(
+              "SVG text inside a clip path or mask group is unsupported"
+            )
         let raster = parsed.rasterizeRange(index, last, skipStarts, keepEnds, longEdge)
         let key = layerName(resourceName, imageIndex, imageCount)
         result.layers.add SvgLayer(
@@ -603,6 +698,7 @@ proc newSvgMtsdfResourceFromFile*(
     pixelRange = DefaultSvgMtsdfPixelRange,
     adaptive = true,
     renderMode = srmMtsdf,
+    resolveFont: SvgFontResolver = nil,
 ): SvgMtsdfResource =
   ## Reads an SVG file and creates its ordered vector and MTSDF layers.
   let data =
@@ -611,7 +707,8 @@ proc newSvgMtsdfResourceFromFile*(
     except IOError as error:
       raiseSvgMtsdfError("Failed to read SVG: " & error.msg)
   newSvgMtsdfResource(
-    data, name, longEdge, minimumShortEdge, pixelRange, adaptive, renderMode
+    data, name, longEdge, minimumShortEdge, pixelRange, adaptive, renderMode,
+    resolveFont,
   )
 
 proc len*(resource: SvgMtsdfResource): int =
