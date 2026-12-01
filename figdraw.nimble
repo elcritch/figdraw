@@ -34,7 +34,7 @@ feature "harfbuzz":
 feature "textBackendHarfbuzzy":
   discard
 feature "textBackendHarfnimBidi":
-  requires "gh:elcritch/harfbuzzy#feat/harfnim-bidi"
+  requires "gh:elcritch/harfbuzzy#feat/harfnim-backend"
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy#feat/harfnim-backend"
   requires "gh:elcritch/harfnim#fix/unicode-space-advances"
