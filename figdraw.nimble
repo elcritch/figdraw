@@ -9,7 +9,7 @@ requires "nim >= 2.2.4"
 requires "sigils >= 0.31.0"
 requires "threading >= 0.2.1"
 requires "pixie >= 5.0.1"
-requires "gh:elcritch/harfbuzzy >= 0.7.1[runtime]"
+requires "gh:elcritch/harfbuzzy >= 0.7.3[runtime]"
 requires "chroma >= 0.2.7"
 requires "bumpy"
 requires "stack_strings"
@@ -37,7 +37,7 @@ feature "textBackendHarfnimBidi":
   requires "gh:elcritch/harfbuzzy#feat/harfnim-bidi"
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy#feat/harfnim-backend"
-  requires "https://github.com/elcritch/harfnim#feat/figdraw-backend"
+  requires "gh:elcritch/harfnim#fix/unicode-space-advances"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":

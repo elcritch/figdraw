@@ -1,4 +1,4 @@
-import std/[algorithm, hashes, math, sequtils, strutils, tables, unicode]
+import std/[hashes, math, strutils, tables, unicode]
 
 import pkg/vmath
 
@@ -75,6 +75,19 @@ proc decodeSource(
     sourceByteOffset = 0
     sourceRuneOffset = 0
     displayByteOffset = 0
+
+  var direct = true
+  for (style, text) in sourceSpans:
+    # Each span must contain complete UTF-8 sequences so concatenating them
+    # preserves the rune boundaries that the per-span mapping would produce.
+    if style.font.fontCase != NormalCase or text.validateUtf8() >= 0:
+      direct = false
+      break
+  if direct:
+    for (_, text) in sourceSpans:
+      sourceRunesText.add text
+    return
+      DecodedSource(runes: initArrangementRunes(sourceRunesText), directSource: true)
 
   for spanIndex in 0 ..< sourceSpans.len:
     let
@@ -273,10 +286,23 @@ proc byteOffset(group: ShapedGroup): int =
     result = group.spans[0].byteOffset
 
 proc fillForByte(group: ShapedGroup, byteOffset: int): Fill =
-  for span in group.spans:
-    if byteOffset >= span.byteOffset and
-        byteOffset < span.byteOffset + span.spanByteLength:
-      return span.style.color
+  if group.spans.len <= 1:
+    return group.style.color
+
+  # Adjacent spans in a shaping group are ordered by their source offsets.
+  var
+    low = 0
+    high = group.spans.len
+  while low < high:
+    let middle = (low + high) shr 1
+    if group.spans[middle].byteOffset <= byteOffset:
+      low = middle + 1
+    else:
+      high = middle
+  if low > 0:
+    let index = low - 1
+    if byteOffset - group.spans[index].byteOffset < group.spans[index].spanByteLength:
+      return group.spans[index].style.color
   result = group.style.color
 
 func firstAbove(values: openArray[int], value: int): int {.inline.} =
@@ -305,9 +331,7 @@ func firstAtLeast(values: openArray[int], value: int): int {.inline.} =
       high = middle
   low
 
-type RuneCursor = object
-  ## Last resolved rune start. Glyph sources mostly advance, so stepping
-  ## forward avoids rescanning from a rune-index checkpoint for every glyph.
+type RuneCursor = object ## Last resolved rune start within one HarfBuzz-validated run.
   byteOffset: int
   runeIndex: int
   valid: bool
@@ -315,13 +339,19 @@ type RuneCursor = object
 const RuneCursorMaxStep = 512
 
 proc runeAtOrBefore(cursor: var RuneCursor, runes: Utf8Runes, byteOffset: int): int =
-  if not cursor.valid or byteOffset < cursor.byteOffset or
-      byteOffset - cursor.byteOffset > RuneCursorMaxStep:
+  if not cursor.valid or abs(byteOffset - cursor.byteOffset) > RuneCursorMaxStep:
     cursor.runeIndex = runes.runeIndexAtOrBeforeByte(byteOffset)
     cursor.byteOffset = runes.byteOffsetForRune(cursor.runeIndex)
     cursor.valid = true
   else:
     # Read the borrowed bytes in place; binding `lent` to a `let` copies them.
+    while cursor.byteOffset > byteOffset:
+      # The bytes within this shaped run are valid UTF-8. RTL clusters can
+      # walk backward to the preceding leading byte without a fresh lookup.
+      dec cursor.byteOffset
+      while (ord(runes.bytes[cursor.byteOffset]) and 0xc0) == 0x80:
+        dec cursor.byteOffset
+      dec cursor.runeIndex
     while cursor.byteOffset < byteOffset:
       let next = cursor.byteOffset + max(runes.bytes.runeLenAt(cursor.byteOffset), 1)
       if next > byteOffset:
@@ -341,6 +371,10 @@ proc runeRangeForBytes(
   if decoded.directSource:
     result.byteStart = byteStart
     result.byteEnd = byteEnd
+    if decoded.runes.len == decoded.runes.byteLength:
+      result.runeStart = byteStart
+      result.runeEnd = byteEnd
+      return
     result.runeStart = cursor.runeAtOrBefore(decoded.runes, byteStart)
     result.runeEnd = cursor.runeAtOrAfter(decoded.runes, byteEnd)
     return
@@ -461,7 +495,7 @@ proc initHarfbuzzFontInfos(font: FigFont): seq[HarfbuzzFontInfo] =
 proc codepointNeedsFallback(codepoint: uint32): bool =
   let rune = Rune(codepoint)
   not (
-    rune.isWhiteSpace or codepoint in [0x200C'u32, 0x200D'u32] or
+    rune.isSpaceRune or codepoint in [0x200C'u32, 0x200D'u32] or
     codepoint in 0xFE00'u32 .. 0xFE0F'u32 or codepoint in 0xE0100'u32 .. 0xE01EF'u32 or
     cast[uint32](hb.scriptFor(codepoint)) == cast[uint32](hb.scriptInherited)
   )
@@ -561,6 +595,7 @@ proc shapeParagraph(
           hb.languageInvalid,
       features: features.toHarfbuzzFeatures(),
       flags: {hb.beginningOfText, hb.endOfText},
+      clusterLevel: hb.ClusterLevel.monotoneGraphemes,
     ),
   )
   context.shapeParagraph(text)
@@ -573,7 +608,7 @@ proc pxScale(typeface: hb.Typeface, font: FigFont): float32 =
 
 func placedRuneSkipsRaster(rune: Rune): bool =
   let codepoint = rune.uint32
-  rune.isWhiteSpace or codepoint in [0x200C'u32, 0x200D'u32] or
+  rune.isSpaceRune or codepoint in [0x200C'u32, 0x200D'u32] or
     codepoint in 0xFE00'u32 .. 0xFE0F'u32 or codepoint in 0xE0100'u32 .. 0xE01EF'u32
 
 proc resolvePlacedGlyph*(
@@ -602,7 +637,7 @@ proc resolvePlacedGlyph*(
   let selected = fontInfos[selectedIndex]
   result.glyphFont = selected.glyphFont
   result.skipsRaster = rune.placedRuneSkipsRaster
-  if result.skipsRaster and not rune.isWhiteSpace:
+  if result.skipsRaster and not rune.isSpaceRune:
     return
 
   var glyphId: hb.Codepoint
@@ -636,27 +671,30 @@ proc harfbuzzHyphenResolver(): HyphenResolver =
     except CatchableError:
       discard # No visible hyphen: soft hyphens become plain breaks.
 
-proc clusterStarts(run: hb.ShapedRun): seq[int] =
-  ## Sorted distinct cluster starts, computed once per run.
-  result = newSeqOfCap[int](run.glyphRun.glyphs.len)
-  for glyph in run.glyphRun.glyphs:
-    result.add int(glyph.cluster)
-  result.sort()
-  var unique = 0
-  for index in 0 ..< result.len:
-    if unique == 0 or result[index] != result[unique - 1]:
-      result[unique] = result[index]
-      inc unique
-  result.setLen(unique)
-
-proc nextClusterBoundary(
-    run: hb.ShapedRun, clusters: openArray[int], cluster: int
-): int =
-  let index = clusters.firstAbove(cluster)
-  if index < clusters.len:
-    clusters[index]
-  else:
-    run.textRun.byteEnd
+iterator glyphClusters(
+    run: hb.ShapedRun
+): tuple[firstGlyph, afterGlyph, byteStart, byteEnd: int] =
+  ## Monotone clusters advance in LTR runs and retreat in RTL runs.
+  let rtl = run.textRun.direction == hb.Direction.rtl
+  var
+    first = 0
+    previous = run.textRun.byteEnd
+  while first < run.glyphRun.glyphs.len:
+    let cluster = run.glyphRun.glyphs[first].cluster
+    var after = first + 1
+    while after < run.glyphRun.glyphs.len and
+        run.glyphRun.glyphs[after].cluster == cluster:
+      inc after
+    let boundary =
+      if rtl:
+        previous
+      elif after < run.glyphRun.glyphs.len:
+        int(run.glyphRun.glyphs[after].cluster)
+      else:
+        run.textRun.byteEnd
+    yield (first, after, int(cluster), boundary)
+    previous = int(cluster)
+    first = after
 
 proc addGlyphSpan(
     arrangement: var GlyphArrangement, glyphFont: GlyphFont, color: Fill
@@ -726,59 +764,66 @@ proc appendShapedGroup(
           0
       fontInfo = fontInfos[fontIndex]
       scale = fontInfo.typeface.pxScale(group.style.font)
-      clusters = run.clusterStarts()
     var cursor: RuneCursor
-
-    for runGlyphIndex, glyph in run.glyphRun.glyphs:
+    let rasterBackend = currentGlyphRaster()
+    for cluster in run.glyphClusters():
       let
-        cluster = int(glyph.cluster)
-        nextCluster = run.nextClusterBoundary(clusters, cluster)
+        # HarfBuzz marks the start of the later cluster in logical order.
+        boundaryGlyph =
+          if run.textRun.direction == hb.Direction.rtl:
+            cluster.firstGlyph
+          else:
+            cluster.afterGlyph
+        clusterBreak =
+          cluster.afterGlyph == run.glyphRun.glyphs.len or
+          (run.glyphRun.glyphs[boundaryGlyph].flags and hbGlyphFlagUnsafeToBreak) == 0
         source = decoded.runeRangeForBytes(
-          cursor, groupByteOffset + cluster, groupByteOffset + nextCluster
+          cursor, groupByteOffset + cluster.byteStart, groupByteOffset + cluster.byteEnd
         )
         rune = decoded.firstRune(source)
-        color = group.fillForByte(groupByteOffset + cluster)
-        advance = vec2(glyph.xAdvance.float32 * scale, -glyph.yAdvance.float32 * scale)
-        offset = vec2(glyph.xOffset.float32 * scale, -glyph.yOffset.float32 * scale)
-        pos = pen + offset
-        drawPos = vec2(pos.x, pos.y - fontInfo.glyphFont.descentAdj)
-        selectionWidth = max(abs(advance.x), 0.0'f32)
-        selection =
-          rect(drawPos.x, drawPos.y, selectionWidth, fontInfo.glyphFont.lineHeight)
-        imageOffset = fontInfo.typeface.imageOffsetForGlyph(
-          glyph.codepoint, fontInfo.glyphFont, scale
+        color = group.fillForByte(groupByteOffset + cluster.byteStart)
+        isWhitespace = decoded.sourceIsWhitespace(source)
+      for runGlyphIndex in cluster.firstGlyph ..< cluster.afterGlyph:
+        let
+          glyph = run.glyphRun.glyphs[runGlyphIndex]
+          advance =
+            vec2(glyph.xAdvance.float32 * scale, -glyph.yAdvance.float32 * scale)
+          offset = vec2(glyph.xOffset.float32 * scale, -glyph.yOffset.float32 * scale)
+          pos = pen + offset
+          drawPos = vec2(pos.x, pos.y - fontInfo.glyphFont.descentAdj)
+          selectionWidth = max(abs(advance.x), 0.0'f32)
+          selection =
+            rect(drawPos.x, drawPos.y, selectionWidth, fontInfo.glyphFont.lineHeight)
+          imageOffset = fontInfo.typeface.imageOffsetForGlyph(
+            glyph.codepoint, fontInfo.glyphFont, scale
+          )
+
+        arrangement.addGlyphSpan(fontInfo.glyphFont, color)
+        arrangement.arrangedGlyphs.add ArrangedGlyph(
+          rasterBackend: rasterBackend,
+          fontId: fontInfo.fontId,
+          glyphId: FontGlyphId(glyph.codepoint.uint32),
+          cluster: glyph.cluster,
+          source: source,
+          rune: rune,
+          isWhitespace: isWhitespace,
+          pos: pos,
+          advance: advance,
+          offset: offset,
+          imageOffset: imageOffset,
+          rect: selection,
         )
+        glyphText.add rune
+        arrangement.positions.add pos
+        arrangement.selectionRects.add selection
+        safeBreakAfter.add runGlyphIndex + 1 == cluster.afterGlyph and clusterBreak
 
-      arrangement.addGlyphSpan(fontInfo.glyphFont, color)
-      arrangement.arrangedGlyphs.add ArrangedGlyph(
-        rasterBackend: currentGlyphRaster(),
-        fontId: fontInfo.fontId,
-        glyphId: FontGlyphId(glyph.codepoint.uint32),
-        cluster: glyph.cluster,
-        source: source,
-        rune: rune,
-        isWhitespace: decoded.sourceIsWhitespace(source),
-        pos: pos,
-        advance: advance,
-        offset: offset,
-        imageOffset: imageOffset,
-        rect: selection,
-      )
-      glyphText.add rune
-      arrangement.positions.add pos
-      arrangement.selectionRects.add selection
-      let nextGlyphUnsafeToBreak =
-        runGlyphIndex + 1 < run.glyphRun.glyphs.len and
-        (run.glyphRun.glyphs[runGlyphIndex + 1].flags and hbGlyphFlagUnsafeToBreak) != 0
-      safeBreakAfter.add not nextGlyphUnsafeToBreak
-
-      pen += advance
+        pen += advance
 
 proc typesetPrepared(
     box: Rect,
     decoded: DecodedSource,
     paragraphs: seq[Paragraph],
-    fontSizes: openArray[float],
     contentHash: Hash,
     hAlign: FontHorizontal,
     vAlign: FontVertical,
@@ -786,7 +831,9 @@ proc typesetPrepared(
 ): GlyphArrangement =
   threadEffects:
     AppMainThread
-  result = GlyphArrangement(contentHash: contentHash, sourceRunes: decoded.runes)
+  result = GlyphArrangement(
+    contentHash: contentHash, textLayout: FigTextLayout(sourceRunes: decoded.runes)
+  )
   var
     pen = vec2(0, 0)
     glyphText = newStringOfCap(decoded.runes.len)
@@ -857,7 +904,6 @@ proc typesetPrepared(
   result.bounding = content.bounding
   if minContent:
     result.minSize.y = max(result.minSize.y, result.bounding.h)
-  result.addFontSizePadding(fontSizes)
   result.contentHash = hash((result.contentHash, resolvedFonts))
 
   when figdrawTextBackend == "hybrid" or runtimeTextBackends:
@@ -883,15 +929,13 @@ proc typeset*(
   let
     decoded = decodeSource(uiSpans, shapedSpans)
     paragraphs = splitParagraphs(shapedSpans)
-    fontSizes = shapedSpans.mapIt(it[0].font.size.float)
     contentHash = block:
       var h = Hash(0)
       h = h !& getContentHash(box.wh, uiSpans, hAlign, vAlign, minContent, wrap)
       h = h !& hash(figUiScale())
       !$h
   typesetPrepared(
-    box, decoded, paragraphs, fontSizes, contentHash, hAlign, vAlign, minContent, wrap,
-    rasterize,
+    box, decoded, paragraphs, contentHash, hAlign, vAlign, minContent, wrap, rasterize
   )
 
 proc typesetSourceSpans*(
@@ -924,7 +968,6 @@ proc typesetSourceSpans*(
   let
     decoded = DecodedSource(runes: source, directSource: true)
     paragraphs = splitSourceParagraphs(source, runs, styles)
-    fontSizes = runs.mapIt(styles[int(uint32(it.styleId))].font.size.float)
     contentHash = block:
       var h = Hash(0)
       h = h !& hash(box.wh)
@@ -939,6 +982,5 @@ proc typesetSourceSpans*(
       h = h !& hash(figUiScale())
       !$h
   typesetPrepared(
-    box, decoded, paragraphs, fontSizes, contentHash, hAlign, vAlign, minContent, wrap,
-    rasterize,
+    box, decoded, paragraphs, contentHash, hAlign, vAlign, minContent, wrap, rasterize
   )
