@@ -33,6 +33,8 @@ feature "harfbuzz":
   discard # Kept for compatibility with existing Atlas configurations.
 feature "textBackendHarfbuzzy":
   discard
+feature "textBackendHarfnimBidi":
+  requires "gh:elcritch/harfbuzzy#feat/harfnim-bidi"
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy#feat/harfnim-backend"
   requires "https://github.com/elcritch/harfnim#feat/figdraw-backend"

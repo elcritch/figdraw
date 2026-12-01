@@ -38,3 +38,29 @@ suite "text backend information":
 
   test "reports supported typeface file extensions":
     check supportedFontFileExtensions() == @[".ttf", ".otf", ".ttc", ".svg", ".otc"]
+
+when defined(feature.figdraw.textBackendHarfnimBidi):
+  import std/[os, unicode]
+  import figdraw
+  import pkg/harfbuzzy as hb
+
+  test "lays out mixed-direction text with native HarfBuzz and HarfNim bidi":
+    check textBackend() == "harfbuzzy"
+    check not hb.paragraphUsesFriBidi
+    let latin = loadTypeface("Ubuntu.ttf", readFile(figDataDir() / "Ubuntu.ttf"), TTF)
+    let hebrewPath =
+      currentSourcePath().parentDir.parentDir / "examples" / "fonts" /
+      "NotoSansHebrew-wdth-wght.ttf"
+    let hebrew = loadTypeface("NotoSansHebrew", readFile(hebrewPath), TTF)
+    let font = FigFont(typefaceId: latin, size: 16, fallbackTypefaceIds: @[hebrew])
+    let layout = typesetForMeasurement(
+      rect(0, 0, 300, 100),
+      font,
+      "A \u05d0\u05d1\u05d2 Z",
+      minContent = false,
+      wrap = false,
+    )
+    var visual = ""
+    for glyph in layout.arrangedGlyphs:
+      visual.add glyph.rune.toUTF8
+    check visual == "A \u05d2\u05d1\u05d0 Z"
