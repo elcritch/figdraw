@@ -35,7 +35,7 @@ feature "textBackendHarfbuzzy":
   discard
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy#feat/harfnim-backend"
-  requires "https://github.com/elcritch/harfnim#feat/figdraw-backend"
+  requires "gh:elcritch/harfnim#fix/unicode-space-advances"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":
