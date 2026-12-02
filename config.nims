@@ -34,8 +34,13 @@ when defined(linux):
       switch("passL", vulkanLibs)
 
   when defined(figdraw.harfbuzz):
-    let shaperCflags = pkgConfigFlags("cflags", ["harfbuzz", "fribidi"])
-    let shaperLibs = pkgConfigFlags("libs", ["harfbuzz", "fribidi"])
+    let shaperLibraries =
+      when defined(feature.harfbuzzy.harfnimBidi):
+        @["harfbuzz"]
+      else:
+        @["harfbuzz", "fribidi"]
+    let shaperCflags = pkgConfigFlags("cflags", shaperLibraries)
+    let shaperLibs = pkgConfigFlags("libs", shaperLibraries)
     if shaperCflags.len > 0:
       switch("passC", shaperCflags)
     if shaperLibs.len > 0:

@@ -1136,6 +1136,18 @@ Useful backend modes:
 - `-d:figdrawTextBackend=hybrid`: Harfbuzzy layout converted through the Pixie
   compatibility raster path, useful for diagnostics.
 
+Enable native HarfBuzz shaping and glyph rasterization with HarfNim bidi analysis:
+
+```sh
+atlas install --feature:figdraw.textBackendHarfnimBidi --feature:harfbuzzy.harfnimBidi
+```
+
+Mixed-direction paragraphs use the regular FigDraw layout API. The only system
+library required for this text shaping configuration is HarfBuzz.
+The Harfbuzzy branch supplies HarfNim bidi from PR #3.
+[Harfbuzzy PR #9](https://github.com/elcritch/harfbuzzy/pull/9) ·
+[HarfNim PR #3](https://github.com/nimbase/harfnim/pull/3)
+
 The experimental `textBackendHarfnim` Atlas feature selects HarfNim shaping,
 bidi analysis, and glyph outline rasterization. It needs neither the HarfBuzz
 nor the FriBidi system library. Atlas tracks the branches from
