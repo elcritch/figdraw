@@ -91,12 +91,6 @@ export initSystemTypefaceFile, initSystemTypeface
 
 include ./common/textlayoutfields
 
-proc systemFontDirs*(): seq[string] {.inline.} =
-  figdraw_native_abi.systemFontDirs(figdraw_native_abi.detectDisplayServer())
-
-proc systemFontFiles*(): seq[string] {.inline.} =
-  figdraw_native_abi.systemFontFiles(figdraw_native_abi.detectDisplayServer())
-
 proc systemDefaultFontNames*(role = sfrSans): seq[string] {.inline.} =
   figdraw_native_abi.systemDefaultFontNames(role)
 
@@ -117,11 +111,6 @@ proc findSystemFontFile*(
 
 proc findSystemFontFile*(names, fontFiles: openArray[string]): string {.inline.} =
   figdraw_native_abi.findSystemFontFile(names, fontFiles)
-
-iterator systemTypefaces*(): SystemTypefaceInfo =
-  ## Keeps the convenient zero-argument form; the query form is exported directly.
-  for info in figdraw_native_abi.systemTypefaces(SystemTypefaceQuery()):
-    yield info
 
 proc getFigFont*(id: FontId): FigFont =
   ## Raises in the client when the producer has no registered font.
@@ -186,13 +175,7 @@ const
   DefaultDrawableBezierSteps* = 48'u16
   DefaultDrawableArcSteps* = 48'u16
 
-const figdrawTextBackend* {.strdefine.} =
-  when defined(feature.figdraw.textBackendHarfbuzz):
-    {.warning: "HARFBUZZ!!!!!".}
-    "harfbuzz"
-  else:
-    {.warning: "PIXIE!!!!!".}
-    "pixie"
+export fonttypes.figdrawTextBackend
 
 type
   ImageRef* = NativeImageRef

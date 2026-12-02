@@ -1,4 +1,4 @@
-version = "0.50.0"
+version = "0.50.1"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -62,7 +62,8 @@ feature "vulkan":
 feature "metal":
   requires "https://github.com/elcritch/metalx#head"
 feature "sharedlib":
-  requires "gh:elcritch/binny >= 0.5.22"
+  requires "nim >= 2.4.2"
+  requires "gh:elcritch/binny >= 0.14.1"
 
 when defined(feature.figdraw.sharedlib):
   import std/os

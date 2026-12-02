@@ -117,6 +117,10 @@ suite "native dynlib API":
       figdraw_native_abi.`[]`(renders, 0.ZLevel).nodes.add Fig(kind: nkRectangle)
       check renders.len(0.ZLevel) == 1
 
+    test "propagates missing-font errors from the producer":
+      expect ValueError:
+        discard figdraw_native_abi.getFigFont(FontId(-1))
+
     test "uses the direct backend enum naming routine":
       check figdraw_native_abi.backendName(rbOpenGL) == "OpenGL"
       check figdraw_native_abi.backendName(rbMetal) == "Metal"
@@ -140,7 +144,6 @@ suite "native dynlib API":
           if line.startsWith("proc " & name & "*(renderer: SiwinRenderer"):
             found = true
         check found
-        check "binny_generic_" & name in generatedAbi
 
       for prefix in ["proc `[]=`*(image: Image", "proc fill*(image: Image"]:
         var found = false
@@ -324,7 +327,10 @@ suite "native dynlib API":
       )
       check arrangement.sourceRunes.len == sourceRunes.len
       check arrangement.runes.stringValue() == source
-      check textBackend() == figdrawTextBackend
+      when figdrawTextBackend == "runtime":
+        check textBackend() in ["harfbuzzy", "pixie"]
+      else:
+        check textBackend() == figdrawTextBackend
       check textBackendFeatures().len > 0
       check supportedFontFileExtensions().len > 0
       check storage.copyUtf8Runes().stringValue() == source
@@ -632,6 +638,8 @@ suite "native dynlib API":
       doAssert compiles(
         block:
           var window: Window
+          window.firstStep()
+          discard window.configureUiScale()
           discard window.inputDeviceScale()
           discard siwinBackendName()
           discard window.nativeWindowKey()
