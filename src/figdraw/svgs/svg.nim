@@ -180,6 +180,18 @@ proc addSvgMtsdfLayers(
       if parents.len == 0:
         raise newException(SvgMtsdfError, "Unbalanced SVG opacity groups")
       currentParent = parents.pop()
+    of slkText:
+      let transformIndex =
+        list.svgTransformNode(currentParent, target, svg.size, svgLayer.transform)
+      var layout = svgLayer.textLayout
+      if paintOverride.enabled:
+        for color in layout.spanColors.mitems:
+          color = fillValue
+        layout.contentHash = !$(layout.contentHash !& hash(fillValue))
+      result = list.addSvgNode(
+        transformIndex,
+        Fig(kind: nkText, screenBox: svgLayer.textBounds, textLayout: move layout),
+      )
     of slkMtsdfFill, slkMtsdfStroke:
       if not svgLayer.image.isNil:
         let

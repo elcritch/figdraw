@@ -1,4 +1,4 @@
-version = "0.49.0"
+version = "0.50.0"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -42,6 +42,8 @@ feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":
   requires "jsony"
+feature "pdf":
+  requires "gh:nimbase/opendocs#62f298f6df7433d7122303f6900196c7e5147861"
 feature "sdl2":
   requires "sdl2"
 feature "windy":

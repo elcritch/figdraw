@@ -135,7 +135,7 @@ children to it. Metal, OpenGL, and Vulkan reuse offscreen targets by nesting
 depth; software backends provide the same compositing semantics. Group targets
 cover the frame, and ordinary draws keep their existing shader path.
 
-This remains an SVG subset. Stylesheets/selectors, text, filters, patterns,
+This remains an SVG subset. Stylesheets/selectors, filters, patterns,
 external references, gradient `href` inheritance, non-pad gradient spread,
 off-center radial focal points, nested clip/mask references, and explicit mask
 regions are unsupported and raise `SvgMtsdfError` where encountered.
@@ -162,6 +162,31 @@ cropped RGBA images instead of MTSDF fields and native primitives. `longEdge`
 sets their document resolution (capped at 4096); scaling reuses the images, so
 rebuild the resource for a different raster resolution. Opacity groups remain
 isolated, and gradients, masks, and clips retain their existing raster fallback.
+
+Pass `resolveFont` to shape plain, single-line `<text>` using a caller-provided
+font. Text supports solid fills, single `x` and `y` baseline coordinates,
+`text-anchor`, and `textLength` with `lengthAdjust="spacing"` or
+`lengthAdjust="spacingAndGlyphs"`. Text strokes, nested text elements such as
+`<tspan>` and `<textPath>`, and text in clipped or masked groups or their effect
+definitions are unsupported.
+
+```nim
+import figdraw/svgs/svg
+from figdraw/common/typefaces import FontRef, fontRef, loadTypeface
+
+let ubuntu = loadTypeface("Ubuntu.ttf")
+let label = newSvgMtsdfResource(
+  """<svg viewBox="0 0 120 32">
+    <text x="60" y="22" font-family="Ubuntu" font-size="16"
+      text-anchor="middle" fill="#204060">Hello</text>
+  </svg>""",
+  resolveFont = proc(family: string, size: float32): FontRef =
+    if family == "Ubuntu":
+      fontRef(ubuntu, size)
+    else:
+      nil,
+)
+```
 
 By default, `adaptive = true` uses a cheap raster probe to estimate each path's
 average feature width and increases resolution by 2× or 4× for narrow fills.
@@ -210,6 +235,39 @@ Adaptive mode still uses that base: narrow paths can receive 2× or 4× the base
 scale. Changing either setting rebuilds the resource and may take time, while
 preserving pan and zoom. Coverage images for thin strokes use their own
 screen-dependent sizing.
+
+### PDF drawing layers
+
+Enable the `pdf` feature with `atlas install --keepFeatures --features:pdf`, then
+import `figdraw/pdfs/pdf`. OpenDocs reads PDF documents and page operators.
+FigDraw replays paths and embedded images into cropped image layers and draws text
+as ordinary FigDraw glyph nodes, in PDF paint order.
+
+```nim
+import figdraw/pdfs/pdf
+
+let doc = openPdfDocument("report.pdf")
+let page = doc.renderPdfPage(0)
+var list: RenderList
+list.addPdfPage(rect(16, 16, page.size.x, page.size.y), page)
+```
+
+Page indexes start at zero. `newPdfDocument` accepts PDF bytes in memory, and
+`pageSize` returns the cropped, rotated size in PDF points. Keep the page resource
+alive on its creating thread while drawing its nodes. Reuse it across frames,
+and set `longEdge` when you need a different raster resolution.
+
+`renderPdfPage` accepts a `resolveFont` callback that takes the PDF base font name
+and requested pixel size and returns a FigDraw `FontRef`. By default, it uses an
+embedded TrueType face when available and falls back to `Ubuntu.ttf`.
+
+The initial renderer handles paths, rectangular text clips, Form XObjects, and
+grayscale, RGB, stencil, and JPEG images. Unsupported drawing operations, including
+shadings, nonrectangular text clips, and stroked or vertical text, raise `PdfError`.
+
+With the `siwin` feature enabled, run `nim r examples/siwin_pdf.nim path/to/file.pdf`.
+Use Page Up and Page Down to change pages, drag to pan, scroll to zoom, and press
+`R` or Home to fit the page.
 
 ### Reusable primitive helpers
 

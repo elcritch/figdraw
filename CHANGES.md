@@ -4,6 +4,11 @@
 
 - Add the experimental `textBackendHarfnim` Atlas feature for Nim shaping,
   bidirectional text, and glyph outline rasterization.
+- Add the `textBackendHarfnimBidi` Atlas feature for native HarfBuzz shaping
+  with HarfNim bidirectional analysis.
+
+- Draw plain SVG text through the normal FigDraw font layout and glyph cache
+  when the caller provides a font resolver.
 
 - Report intrinsic text widths and glyph bounds without implicit font-size padding.
 
@@ -35,6 +40,9 @@
   and cluster lookups were quadratic. Add `tests/bench_text_layout.nim`.
 
 - Add opt-in compact CBOR scene interchange with text and image resource resolvers.
+
+- Add opt-in PDF drawing layers and a Siwin viewer. OpenDocs parses each page,
+  and FigDraw renders its text through the shared glyph cache.
 
 - Add an SVG image-rendering mode with separately cached fill and stroke
   layers, and let the Siwin viewer toggle between image and MTSDF modes.
