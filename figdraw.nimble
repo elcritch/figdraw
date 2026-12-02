@@ -57,7 +57,8 @@ feature "vulkan":
 feature "metal":
   requires "https://github.com/elcritch/metalx#head"
 feature "sharedlib":
-  requires "gh:elcritch/binny >= 0.5.22"
+  requires "nim >= 2.4.2"
+  requires "gh:elcritch/binny >= 0.12.0"
 
 when defined(feature.figdraw.sharedlib):
   import std/os

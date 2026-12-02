@@ -438,6 +438,8 @@ proc presentNow*(window: Window) =
   when defined(macosx):
     if window of WindowCocoaOpengl:
       WindowCocoaOpengl(window).swapBuffers()
+  else:
+    discard window
 
 when (UseMetalBackend or UseVulkanBackend) and defined(macosx):
   type MetalLayerHandle* = siwinmetal.SiwinMetalLayerHandle

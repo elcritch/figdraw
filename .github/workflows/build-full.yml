@@ -5,9 +5,8 @@ on:
   pull_request:
     branches:
     - "**"
-  # Re-enable when the native dynamic library build is fixed.
-  # release:
-  #   types: [published]
+  release:
+    types: [published]
 
 
 jobs:
@@ -427,12 +426,11 @@ jobs:
           ${{ runner.temp }}/weston.log
         if-no-files-found: ignore
 
-  native-dynlib-release:
-    if: github.event_name == 'release'
+  native-dynlib:
     name: native-dynlib-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     defaults:
       run:
         shell: bash
@@ -468,63 +466,36 @@ jobs:
           libgl1-mesa-dev \
           libgles2-mesa-dev \
           libegl1-mesa-dev \
-          libvulkan-dev
+          libvulkan-dev libharfbuzz-dev libfribidi-dev
 
-    - name: Install GrabNim
-      run: |
-        curl --fail --location --silent --show-error \
-          https://codeberg.org/janAkali/grabnim/raw/branch/master/misc/install.sh \
-          --output "$RUNNER_TEMP/grabnim-install.sh"
-        sh "$RUNNER_TEMP/grabnim-install.sh"
-        echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
+    - name: Install macOS text shaping dependencies
+      if: runner.os == 'macOS'
+      run: brew install pkg-config harfbuzz fribidi
 
-    - name: Install Nim devel nightly
-      if: runner.os != 'Windows'
-      env:
-        GRABNIM_GITHUB_TOKEN: ${{ github.token }}
-      run: |
-        grabnim devel
-        nim_root="$(grabnim path devel | tr -d '\r\"')"
-        "$nim_root/bin/nim" c -d:release --out:"$nim_root/bin/nifler" \
-          "$nim_root/dist/nimony/src/nifler/nifler.nim"
-        "$nim_root/bin/nim" c -d:release --out:"$nim_root/bin/nifmake" \
-          "$nim_root/dist/nimony/src/nifmake/nifmake.nim"
-        echo "$nim_root/bin" >> "$GITHUB_PATH"
-
-    - name: Install Nim devel nightly (Windows)
+    - name: Install Windows native dependencies
       if: runner.os == 'Windows'
-      env:
-        GRABNIM_GITHUB_TOKEN: ${{ github.token }}
-        GH_TOKEN: ${{ github.token }}
       run: |
-        archive="$RUNNER_TEMP/windows_x64.zip"
-        extracted="$RUNNER_TEMP/nim-devel-extracted"
-        curl --fail --location --silent --show-error \
-          https://github.com/nim-lang/nightlies/releases/download/latest-devel/windows_x64.zip \
-          --output "$archive"
-        digest="$(gh api repos/nim-lang/nightlies/releases/tags/latest-devel \
-          --jq '.assets[] | select(.name == "windows_x64.zip") | .digest')"
-        printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum --check -
-        mkdir -p "$extracted"
-        unzip -q "$archive" -d "$extracted"
-        grabnim_root="$(cygpath -u "$LOCALAPPDATA")/grabnim"
-        mkdir -p "$grabnim_root"
-        mv "$extracted"/nim-* "$grabnim_root/nim-devel"
-        grabnim devel
-        nim_root="$(grabnim path devel | tr -d '\r\"')"
-        nim_root="$(cygpath -u "$nim_root")"
-        export PATH="/c/msys64/mingw64/bin:$nim_root/bin:$PATH"
-        "$nim_root/bin/nim.exe" c -d:release --out:"$nim_root/bin/nifler.exe" \
-          "$nim_root/dist/nimony/src/nifler/nifler.nim"
-        "$nim_root/bin/nim.exe" c -d:release --out:"$nim_root/bin/nifmake.exe" \
-          "$nim_root/dist/nimony/src/nifmake/nifmake.nim"
-        cygpath -w "$nim_root/bin" >> "$GITHUB_PATH"
-        printf '%s\n' 'C:\msys64\mingw64\bin' >> "$GITHUB_PATH"
+        C:/msys64/usr/bin/pacman.exe -S --noconfirm --needed \
+          mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-fribidi
+        echo 'C:\msys64\mingw64\bin' >> "$GITHUB_PATH"
 
     - name: Install Atlas
       run: |
         curl -fsSL https://raw.githubusercontent.com/nim-lang/atlas/HEAD/install.sh | bash -
         echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
+
+    - name: Install Nim 2.4.2
+      run: atlas env 2.4.2 --binary --github-path
+
+    - name: Check compiler and install matching NIF tools
+      run: |
+        nim --version | grep -F 'Nim Compiler Version 2.4.2 '
+        cd "$(dirname "$(command -v nim)")/.."
+        for tool in nifler nifmake; do
+          if [[ ! -x "bin/$tool" ]]; then
+            nim c -d:release --out:"bin/$tool" "dist/nimony/src/$tool/$tool.nim"
+          fi
+        done
 
     - name: Install native build dependencies
       run: atlas install --features:siwin,sharedlib
@@ -538,6 +509,9 @@ jobs:
           --out:"$RUNNER_TEMP/siwin_shared_native" \
           examples/siwin_shared_native.nim
 
+    - name: Test native facades against staged artifacts
+      run: atlas-run tests dynlib -- -d:useNativeDynlib
+
     - name: Package native dynamic library
       run: |
         package="figdraw-native-${{ matrix.platform }}"
@@ -546,11 +520,30 @@ jobs:
         cp bin/figdraw_native_abi.nim "release/$package/"
         tar -czf "release/$package.tar.gz" -C release "$package"
 
+    - name: Stage native release assets
+      if: github.event_name == 'release'
+      uses: actions/upload-artifact@v4
+      with:
+        name: figdraw-native-${{ matrix.platform }}
+        path: |
+          release/*.tar.gz
+          release/figdraw-native-${{ matrix.platform }}/${{ matrix.library }}
+
+  publish-native-dynlib:
+    if: github.event_name == 'release'
+    needs: native-dynlib
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: figdraw-native-*
+        merge-multiple: true
+        path: release
     - name: Upload native release assets
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        gh release upload "$GITHUB_REF_NAME" \
-          "bin/${{ matrix.library }}" \
-          "release/figdraw-native-${{ matrix.platform }}.tar.gz" \
-          --clobber
+        gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+          release/*.tar.gz release/figdraw-native-*/* --clobber

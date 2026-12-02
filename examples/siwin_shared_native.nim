@@ -10,8 +10,8 @@ when defined(macosx):
   {.passL: "-Wl,-rpath,@executable_path/../bin".}
   {.passL: "-Wl,-rpath,@loader_path/../bin".}
 elif defined(linux) or defined(bsd):
-  {.passL: "-Wl,-rpath,$ORIGIN".}
-  {.passL: "-Wl,-rpath,$ORIGIN/../bin".}
+  {.passL: "-Wl,-rpath,'$ORIGIN'".}
+  {.passL: "-Wl,-rpath,'$ORIGIN/../bin'".}
 
 const
   Copies = 100
