@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Build the native FigDraw library and its bindings with Nim 2.4.2 and Binny v0.12.0.
+- Build the native FigDraw library and its bindings with Nim 2.4.2 and
+  Binny's `feat/nimony-consumer` branch.
 
 - Draw plain SVG text through the normal FigDraw font layout and glyph cache
   when the caller provides a font resolver.

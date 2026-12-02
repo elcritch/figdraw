@@ -1469,10 +1469,11 @@ These are implemented for OpenGL and Vulkan backends. Other backends ignore them
 Build the native library and its consumers with Nim 2.4.2, ARC, and
 `-d:useMalloc`. FigDraw's build task sets the producer flags, and the project
 configuration selects matching flags for `-d:useNativeDynlib` consumers.
-Binny v0.12.0 reads metadata from this compiler, so use a Nim distribution
-that includes the compiler sources and the matching `nifler` and `nifmake`
-tools. If the tools are missing, build them from `dist/nimony/src` in the
-Nim distribution and place them alongside `nim`.
+Binny reads metadata from this compiler, so use a Nim distribution that
+includes the compiler sources and the matching `nifler` and `nifmake` tools.
+If the tools are missing, build them from `dist/nimony/src` in the Nim
+distribution and place them alongside `nim`. FigDraw uses Binny's
+`feat/nimony-consumer` branch. [Binny PR #28](https://github.com/elcritch/binny/pull/28)
 
 Install the dependencies with Atlas, stage the library and bindings in `bin/`,
 and run a Siwin example from the project root:
