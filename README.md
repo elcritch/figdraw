@@ -1194,6 +1194,34 @@ Useful backend modes:
 - `-d:figdrawTextBackend=hybrid`: Harfbuzzy layout converted through the Pixie
   compatibility raster path, useful for diagnostics.
 
+Enable native HarfBuzz shaping and glyph rasterization with HarfNim bidi analysis:
+
+```sh
+atlas install --feature:figdraw.textBackendHarfnimBidi --feature:harfbuzzy.harfnimBidi
+```
+
+Mixed-direction paragraphs use the regular FigDraw layout API. The only system
+library required for this text shaping configuration is HarfBuzz.
+The pinned Harfbuzzy revision supplies HarfNim bidi from PR #3.
+[Harfbuzzy PR #9](https://github.com/elcritch/harfbuzzy/pull/9) ·
+[HarfNim PR #3](https://github.com/nimbase/harfnim/pull/3)
+
+The experimental `textBackendHarfnim` Atlas feature selects HarfNim shaping,
+bidi analysis, and glyph outline rasterization. It needs neither the HarfBuzz
+nor the FriBidi system library. Atlas pins the adapter from
+[Harfbuzzy PR #9](https://github.com/elcritch/harfbuzzy/pull/9) and tracks the
+branch from [HarfNim PR #3](https://github.com/nimbase/harfnim/pull/3).
+
+```sh
+atlas install --feature:figdraw.textBackendHarfnim
+atlas-run tests tests/tfontutils.nim tests/tparagraphlayout.nim
+```
+
+This build covers basic OpenType shaping, font fallback, mixed-direction
+paragraphs, and monochrome outlines. Language tags currently select the default
+OpenType language system. Ranged features and complex-script shaping can differ
+from HarfBuzz.
+
 On Windows, `-d:figdrawTextBackend=uirelays` uses native GDI measurements and
 per-rune rasterization with the existing GPU glyph atlas. Enable the `uirelays`
 dependency feature, or select `textBackendUirelays` to install it and choose the

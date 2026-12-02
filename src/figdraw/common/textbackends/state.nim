@@ -6,15 +6,24 @@ type
     Harfbuzzy
     Hybrid
     Uirelays
+    Harfnim
 
   GlyphRasterBackend* {.pure.} = enum
     Automatic
     Pixie
     Harfbuzz
     Uirelays
+    Harfnim
+
+when defined(feature.figdraw.textBackendHarfnimBidi) and
+    not (defined(feature.harfbuzzy.harfnimBidi) or defined(features.harfbuzzy.harfnimBidi)):
+  {.error: "Enable both Atlas features: figdraw.textBackendHarfnimBidi and harfbuzzy.harfnimBidi".}
 
 const figdrawTextBackend* {.strdefine.} =
-  when defined(feature.figdraw.textBackendHarfbuzzy):
+  when defined(feature.figdraw.textBackendHarfnim):
+    "harfnim"
+  elif defined(feature.figdraw.textBackendHarfbuzzy) or
+    defined(feature.figdraw.textBackendHarfnimBidi):
     "harfbuzzy"
   elif defined(feature.figdraw.textBackendUirelays):
     "uirelays"
@@ -24,9 +33,12 @@ const figdrawTextBackend* {.strdefine.} =
     "runtime"
 
 const runtimeTextBackends* = figdrawTextBackend == "runtime"
+const glyphIdRasterEnabled* =
+  runtimeTextBackends or figdrawTextBackend in ["harfbuzzy", "harfnim"]
 
 static:
-  doAssert figdrawTextBackend in ["pixie", "harfbuzzy", "hybrid", "runtime", "uirelays"]
+  doAssert figdrawTextBackend in
+    ["pixie", "harfbuzzy", "harfnim", "hybrid", "runtime", "uirelays"]
 
 when runtimeTextBackends:
   import std/macros
@@ -46,7 +58,11 @@ when runtimeTextBackends:
     ## Missing libraries and unsupported versions leave Pixie available.
     try:
       hb.loadHarfbuzz()
-      hb.loadFribidi()
+      when declared(hb.loadFribidi):
+        try:
+          hb.loadFribidi()
+        except hb.FriBidiLoadError:
+          return false
       if not allAvailable(
         hbRaw.hb_version_atleast, hbRaw.hb_blob_create, hbRaw.hb_blob_reference,
         hbRaw.hb_blob_destroy, hbRaw.hb_face_create, hbRaw.hb_face_reference,
@@ -72,7 +88,7 @@ when runtimeTextBackends:
       ):
         return false
       return hb.versionAtLeast(7, 0, 0)
-    except hb.HarfBuzzLoadError, hb.FriBidiLoadError:
+    except hb.HarfBuzzLoadError:
       return false
 
 elif figdrawTextBackend in ["harfbuzzy", "hybrid"] and defined(
@@ -80,7 +96,8 @@ elif figdrawTextBackend in ["harfbuzzy", "hybrid"] and defined(
 ) and not defined(harfbuzzyStatic) and not defined(features.harfbuzzy.static):
   import pkg/harfbuzzy as hb
   hb.loadHarfbuzz()
-  hb.loadFribidi()
+  when declared(hb.loadFribidi):
+    hb.loadFribidi()
 
 proc currentTextBackend*(): TextBackendKind =
   when runtimeTextBackends:
@@ -91,6 +108,8 @@ proc currentTextBackend*(): TextBackendKind =
     selectedBackend
   elif figdrawTextBackend == "harfbuzzy":
     TextBackendKind.Harfbuzzy
+  elif figdrawTextBackend == "harfnim":
+    TextBackendKind.Harfnim
   elif figdrawTextBackend == "uirelays":
     TextBackendKind.Uirelays
   elif figdrawTextBackend == "hybrid":
@@ -108,6 +127,8 @@ proc selectTextBackend*(backend: TextBackendKind) =
 proc currentGlyphRaster*(): GlyphRasterBackend =
   if currentTextBackend() == TextBackendKind.Harfbuzzy:
     GlyphRasterBackend.Harfbuzz
+  elif currentTextBackend() == TextBackendKind.Harfnim:
+    GlyphRasterBackend.Harfnim
   elif currentTextBackend() == TextBackendKind.Uirelays:
     GlyphRasterBackend.Uirelays
   else:
