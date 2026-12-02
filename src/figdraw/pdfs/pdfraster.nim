@@ -40,6 +40,10 @@ type
     textClip: Rect
     complexClip: bool
 
+  TextOrigin = object
+    byteStart: int
+    x: float64
+
   PageRaster = object
     ctx: Context
     pageTransform: Mat3
@@ -128,7 +132,7 @@ proc stroke(ctx: Context, path: Path, transform: Mat3, dashPhase: float32) =
     let localPath = path.copy()
     localPath.transform(transform.inverse())
     let dashes = ctx.getLineDash()
-    if dashes.len > 0 and dashPhase != 0:
+    if dashes.len > 0:
       let outline = strokeOutline(
         localPath, ctx.lineWidth, ctx.lineCap, ctx.lineJoin, ctx.miterLimit, dashes,
         dashPhase,
@@ -250,16 +254,17 @@ proc flushPixels(page: var PageRaster) =
     page.ctx.image.fill(color(0, 0, 0, 0))
     page.hasPendingPixels = false
 
-proc textSpacing(
-    gs: var GState, decoder: FontDecoder, codes, decoded: string
-): seq[float64] =
-  ## Record spacing at decoded byte positions so glyph clusters can find their origin.
+proc textOrigins(
+    gs: var GState, decoder: FontDecoder, codes, decoded: string, usePdfWidths: bool
+): seq[TextOrigin] =
+  ## Each decoded byte inherits the origin of its PDF character code.
   let horizontalScale = gs.text.scale / 100
   let charSpace = gs.text.charSpace * horizontalScale
   let wordSpace = gs.text.wordSpace * horizontalScale
-  result = newSeq[float64](decoded.len)
+  let widthScale = gs.text.fontSize * horizontalScale / 1000
+  result = newSeq[TextOrigin](decoded.len)
   var codeStart, byteStart: int
-  var spacing = 0.0
+  var spacing, advance: float64
   while codeStart < codes.len:
     var codeLen = decoder.codeLen
     if decoder.composite and decoder.codes.len != 0:
@@ -287,7 +292,9 @@ proc textSpacing(
     if byteCount > decoded.len - byteStart:
       raise newException(PdfError, "Invalid decoded PDF text length")
     for index in byteStart ..< byteStart + byteCount:
-      result[index] = spacing
+      result[index] = TextOrigin(byteStart: byteStart, x: advance + spacing)
+    if usePdfWidths:
+      advance += decoder.widths.getOrDefault(code, decoder.missingWidth) * widthScale
     spacing += charSpace
     if codeLen == 1 and code == 0x20:
       spacing += wordSpace
@@ -297,23 +304,33 @@ proc textSpacing(
     raise newException(PdfError, "Unexpected bytes in decoded PDF text")
   gs.textMatrix = concatMatrix([1.0, 0, 0, 1, spacing, 0], gs.textMatrix)
 
-proc spaceGlyphs(layout: var GlyphArrangement, spacing: seq[float64], scale: float64) =
-  var left = layout.bounding.x
-  var right = layout.bounding.x + layout.bounding.w
+proc positionGlyphs(
+    layout: var GlyphArrangement,
+    origins: seq[TextOrigin],
+    scale: float64,
+    usePdfWidths: bool,
+) =
+  var left, right: float32
   var contentHash = layout.contentHash
+  var shapedOrigins: Table[int, float32]
   for index, glyph in layout.arrangedGlyphs.mpairs:
     let sourceByte = glyph.source.byteStart.uint64
-    if sourceByte >= spacing.len.uint64:
+    if sourceByte >= origins.len.uint64:
       raise newException(PdfError, "PDF glyph source is outside the decoded text")
-    let shift = finiteCoordinate(spacing[sourceByte.int] / scale)
+    let origin = origins[sourceByte.int]
+    var shift = finiteCoordinate(origin.x / scale)
+    if usePdfWidths:
+      # Use the shaped pen position so the glyph offset and any further glyphs
+      # produced by this code keep their positions relative to its origin.
+      shift -= shapedOrigins.mgetOrPut(origin.byteStart, glyph.pos.x - glyph.offset.x)
     if shift != 0:
       glyph.pos.x += shift
       glyph.rect.x += shift
       layout.positions[index].x += shift
       layout.selectionRects[index].x += shift
-      left = min(left, glyph.rect.x)
-      right = max(right, glyph.rect.x + glyph.rect.w)
       contentHash = contentHash !& hash(shift)
+    left = min(left, glyph.rect.x)
+    right = max(right, glyph.rect.x + glyph.rect.w)
   layout.bounding.x = left
   layout.bounding.w = right - left
   if contentHash != layout.contentHash:
@@ -340,15 +357,23 @@ proc showText(
   gs.text.charSpace = charSpace
   gs.text.wordSpace = wordSpace
   let unspacedEnd = gs.textMatrix
-  var spacing: seq[float64]
-  if run.isSome and (charSpace != 0 or wordSpace != 0):
+  var origins: seq[TextOrigin]
+  var usePdfWidths = false
+  if run.isSome:
     if run.get().vert:
-      gs.textMatrix = start
-      discard doc.showTextRun(WalkedOp(resources: resources), gs, decoders, chars.sval)
+      if charSpace != 0 or wordSpace != 0:
+        gs.textMatrix = start
+        discard
+          doc.showTextRun(WalkedOp(resources: resources), gs, decoders, chars.sval)
     else:
       # OpenDocs keys decoder entries by WalkedOp depth and resource name.
-      spacing =
-        gs.textSpacing(decoders["0/" & gs.text.fontName], chars.sval, run.get().text)
+      let decoder = addr decoders["0/" & gs.text.fontName]
+      # For simple fonts without metrics, OpenDocs uses a generic 500-unit
+      # advance. Keep the existing fallback layout when no PDF widths are known.
+      usePdfWidths =
+        decoder.widths.len > 0 or decoder.composite or decoder.missingWidth != 500
+      if usePdfWidths or charSpace != 0 or wordSpace != 0:
+        origins = gs.textOrigins(decoder[], chars.sval, run.get().text, usePdfWidths)
   let mode = gs.text.renderMode
   let color = page.ctx.fillStyle.color
   if run.isNone or mode == 3 or state.textClip.w <= 0 or state.textClip.h <= 0:
@@ -399,14 +424,14 @@ proc showText(
   let baseline = start[0] * start[0] + start[1] * start[1]
   let fontScale = gs.text.fontSize / fontValue.size.float64
   var horizontal = fontScale * gs.text.scale / 100
-  if bounds.x > 0 and baseline > 0:
+  if not usePdfWidths and bounds.x > 0 and baseline > 0:
     let dx = unspacedEnd[4] - start[4]
     let dy = unspacedEnd[5] - start[5]
     let advance = (dx * start[0] + dy * start[1]) / baseline
     if advance != 0:
       horizontal = advance / bounds.x.float64
-  if spacing.len > 0:
-    layout.spaceGlyphs(spacing, horizontal)
+  if origins.len > 0:
+    layout.positionGlyphs(origins, horizontal, usePdfWidths)
   let spacedBounds = layout.layoutContentSize()
   let first = layout.arrangedGlyphs[0]
   let transform =
@@ -488,11 +513,14 @@ proc paintImage(
       else:
         raise newException(PdfError, "Unsupported PDF image color space")
       image
+  # Apply opacity before drawing so Pixie applies the clip coverage only once.
+  let opacity = round(tint.a * 255).uint8
+  if opacity != 255:
+    for pixel in image.data.mitems:
+      pixel = pixel * opacity
   page.ctx.setTransform(transform * translate(vec2(0, 1)) * scale(vec2(1, -1)))
-  page.ctx.globalAlpha = tint.a
   defer:
     page.ctx.resetTransform()
-    page.ctx.globalAlpha = 1
   page.ctx.drawImage(image, 0, 0, 1, 1)
   page.hasPendingPixels = true
 

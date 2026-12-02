@@ -3,6 +3,7 @@ import std/unittest
 when defined(features.figdraw.pdf):
   import std/[base64, os, sequtils, strutils, tempfiles]
   import pkg/pixie
+  from pkg/zippy import compress, dfZlib
   import figdraw/common/[fonttypes, typefaces]
   import figdraw/figrender
   import figdraw/pdfs/pdf
@@ -12,6 +13,7 @@ when defined(features.figdraw.pdf):
     "<< /Length " & $data.len & " " & attributes & " >>\nstream\n" & data & "\nendstream"
 
   const
+    DefaultFont = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
     DefaultContents = """
       0 0 1 rg 0 30 100 30 re f
       q 20 25 36 25 re W n
@@ -37,16 +39,22 @@ EB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAA
 AAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ/AB//Z
 """
 
-  proc fixture(contents = DefaultContents, image = DefaultImage): string =
-    let objects = [
+  proc fixture(
+      contents = DefaultContents,
+      image = DefaultImage,
+      font = DefaultFont,
+      extraObjects: seq[string] = @[],
+  ): string =
+    var objects = @[
       "<< /Type /Catalog /Pages 2 0 R >>",
       "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] /MediaBox [0 0 100 60]" &
-        " /Resources << /Font << /F1 6 0 R >> /XObject << /Im 7 0 R >> >> >>",
+        " /Resources << /Font << /F1 6 0 R >> /XObject << /Im 7 0 R >>" &
+        " /ExtGState << /Half << /ca 0.5 >> >> >> >>",
       "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
       "<< /Type /Page /Parent 2 0 R /CropBox [10 10 70 50] /Rotate 90" &
         " /Contents 8 0 R /Resources << /XObject << /Fo 9 0 R >> >> >>",
       stream(contents),
-      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      font,
       image,
       stream("/Fo Do"),
       stream(
@@ -54,6 +62,7 @@ AAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ/AB//Z
         "/Type /XObject /Subtype /Form /BBox [0 0 20 20] /Matrix [1 0 0 1 10 10]",
       ),
     ]
+    objects.add extraObjects
     result = "%PDF-1.4\n"
     var offsets: seq[int]
     for index, obj in objects:
@@ -75,9 +84,12 @@ AAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ/AB//Z
     ctx.readPixels(rect(0, 0, size.x, size.y), false)
 
   proc pageList(
-      contents: string, image = DefaultImage
+      contents: string,
+      image = DefaultImage,
+      font = DefaultFont,
+      extraObjects: seq[string] = @[],
   ): tuple[page: PdfPageResource, list: RenderList] =
-    let doc = newPdfDocument(fixture(contents, image))
+    let doc = newPdfDocument(fixture(contents, image, font, extraObjects))
     result.page = doc.renderPdfPage(0, longEdge = 100)
     discard result.list.addPdfPage(rect(0, 0, 100, 60), result.page)
 
@@ -160,6 +172,98 @@ AAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ/AB//Z
         spacedNodes[3].transform.translation.x - normalNodes[3].transform.translation.x
       check abs(nextShift - 36) < 0.001
 
+    test "uses individual PDF widths for glyph origins and keeps the glyph scale":
+      const
+        font =
+          "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica" &
+          " /FirstChar 65 /LastChar 66 /Widths [100 900] >>"
+        start = "BT /F1 20 Tf 1 0 0 1 10 20 Tm "
+      for (spacing, horizontal, secondOrigin, followingOrigin) in [
+        ("", 1'f32, 12'f32, 30'f32), ("50 Tz 4 Tc ", 0.5'f32, 13'f32, 24'f32)
+      ]:
+        let joined = pageList(start & spacing & "(AB) Tj (A) Tj ET", font = font)
+        let split = pageList(start & spacing & "(A) Tj (B) Tj (A) Tj ET", font = font)
+        let joinedNodes = joined.list.nodes
+        let splitNodes = split.list.nodes
+        require joinedNodes.len == 5
+        require splitNodes.len == 7
+        require joinedNodes[2].kind == nkText
+        require splitNodes[4].kind == nkText
+        let joinedTransform = joinedNodes[1].transform
+        let splitTransform = splitNodes[3].transform
+        let glyphs = joinedNodes[2].textLayout.arrangedGlyphs
+        require glyphs.len == 2
+        check joinedTransform.matrix[0, 0] == horizontal
+        check splitTransform.matrix[0, 0] == horizontal
+        check splitTransform.translation.x == secondOrigin
+        let glyphOrigin = joinedTransform.translation.x + glyphs[1].pos.x * horizontal
+        check abs(glyphOrigin - secondOrigin) < 0.001
+        check joinedNodes[3].transform.translation.x == followingOrigin
+        check splitNodes[5].transform.translation.x == followingOrigin
+        let joinedImage = render(joined.list, vec2(100, 60))
+        let splitImage = render(split.list, vec2(100, 60))
+        check joinedImage.data.anyIt(it.r < 128)
+        check joinedImage.data == splitImage.data
+
+    test "keeps relative positions when one PDF code maps to multiple glyphs":
+      const
+        font =
+          "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica" &
+          " /FirstChar 65 /LastChar 66 /Widths [100 900] /ToUnicode 10 0 R >>"
+        cmap = """
+          begincmap
+          1 begincodespacerange
+          <00> <FF>
+          endcodespacerange
+          2 beginbfchar
+          <41> <00410042>
+          <42> <0043>
+          endbfchar
+          endcmap
+        """
+        start = "BT /F1 20 Tf 1 0 0 1 10 20 Tm "
+      let joined =
+        pageList(start & "(AB) Tj ET", font = font, extraObjects = @[stream(cmap)])
+      let split = pageList(
+        start & "(A) Tj (B) Tj ET", font = font, extraObjects = @[stream(cmap)]
+      )
+      require joined.list.nodes.len == 3
+      require split.list.nodes.len == 5
+      let joinedGlyphs = joined.list.nodes[2].textLayout.arrangedGlyphs
+      let firstCodeGlyphs = split.list.nodes[2].textLayout.arrangedGlyphs
+      require joinedGlyphs.len == 3
+      require firstCodeGlyphs.len == 2
+      check joinedGlyphs[0].pos.x == firstCodeGlyphs[0].pos.x
+      check joinedGlyphs[1].pos.x == firstCodeGlyphs[1].pos.x
+      check joinedGlyphs[1].pos.x > joinedGlyphs[2].pos.x
+      check abs(joinedGlyphs[2].pos.x - 2) < 0.001
+
+    test "retains and renders an embedded TrueType font after releasing the PDF":
+      const
+        embedded = staticRead("../examples/fonts/FiraCode-wght.ttf")
+        font =
+          "<< /Type /Font /Subtype /TrueType /BaseFont /FiraCode" &
+          " /FontDescriptor 10 0 R /FirstChar 65 /LastChar 66 /Widths [600 600] >>"
+      let page = pageList(
+        "BT /F1 20 Tf 1 0 0 1 10 20 Tm (AB) Tj ET",
+        font = font,
+        extraObjects = @[
+          "<< /Type /FontDescriptor /FontName /FiraCode /FontFile2 11 0 R >>",
+          stream(
+            compress(embedded, dataFormat = dfZlib),
+            "/Filter /FlateDecode /Length1 " & $embedded.len,
+          ),
+        ],
+      )
+      let nodes = page.list.nodes
+      require nodes.len == 3
+      require nodes[2].kind == nkText
+      require nodes[2].textLayout.fonts.len > 0
+      let retainedFont = getFigFont(nodes[2].textLayout.fonts[0].fontId)
+      check getTypefaceSource(retainedFont.typefaceId).data == embedded
+      let image = render(page.list, vec2(100, 60))
+      check image.data.countIt(it.r < 128) > 25
+
     test "clips text equally for a rectangle operator and a closed line path":
       const text = "BT /F1 18 Tf 1 0 0 1 10 20 Tm (ABCABC) Tj ET"
       let unclipped = renderPage(text)
@@ -189,6 +293,35 @@ AAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ/AB//Z
             " /Filter /DCTDecode /ColorSpace /" & space & decodeArray,
         )
         check renderPage("100 0 0 60 0 0 cm /Im Do", image)[50, 30] == expected
+
+    test "applies a translucent image's clip coverage once":
+      const clip = "10 10 m 90 10 l 10 50 l h W n /Half gs "
+      let black = stream(
+        "\x00",
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8" &
+          " /ColorSpace /DeviceGray",
+      )
+      let image = renderPage(clip & "100 0 0 60 0 0 cm /Im Do", black)
+      let solid = renderPage(clip & "0 0 100 60 re f")
+      check solid[20, 40] == rgbx(127, 127, 127, 255)
+      check solid[30, 20].r in 128'u8 .. 254'u8
+      check solid[70, 20] == rgbx(255, 255, 255, 255)
+      for (x, y) in [(20, 40), (30, 20), (70, 20)]:
+        check image[x, y] == solid[x, y]
+
+    test "continues a zero-phase dash pattern across path segments":
+      const dash = "[10 10] 0 d 4 w 10 30 m "
+      let single = renderPage(dash & "80 30 l S")
+      let split = renderPage(dash & "25 30 l 80 30 l S")
+      check single[15, 30] == rgbx(0, 0, 0, 255)
+      check single[26, 30] == rgbx(255, 255, 255, 255)
+      check single.data == split.data
+
+    test "draws zero-length round dashes as dots":
+      let image = renderPage("[0 8] 0 d 1 J 4 w 10 30 m 75 30 l S")
+      check image[10, 30] == rgbx(0, 0, 0, 255)
+      check image[14, 30] == rgbx(255, 255, 255, 255)
+      check image[18, 30] == rgbx(0, 0, 0, 255)
 
     test "uses the rotated crop and clips a nested form to its box":
       let directory = createTempDir("figdraw-pdf-", "")
