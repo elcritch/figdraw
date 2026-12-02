@@ -247,6 +247,10 @@ proc referenceMask(
   if maskDocument.elements.len == 0:
     return newImage(width, height)
   for child in maskDocument.elements:
+    if child.kind == sekText:
+      raise newException(
+        PixieError, "SVG text in " & expected & " definitions is unsupported"
+      )
     for group in child.compositeGroupStarts:
       if group.clipPathIds.len > 0 or group.maskIds.len > 0:
         raise

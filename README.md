@@ -135,7 +135,7 @@ children to it. Metal, OpenGL, and Vulkan reuse offscreen targets by nesting
 depth; software backends provide the same compositing semantics. Group targets
 cover the frame, and ordinary draws keep their existing shader path.
 
-This remains an SVG subset. Stylesheets/selectors, text, filters, patterns,
+This remains an SVG subset. Stylesheets/selectors, filters, patterns,
 external references, gradient `href` inheritance, non-pad gradient spread,
 off-center radial focal points, nested clip/mask references, and explicit mask
 regions are unsupported and raise `SvgMtsdfError` where encountered.
@@ -162,6 +162,31 @@ cropped RGBA images instead of MTSDF fields and native primitives. `longEdge`
 sets their document resolution (capped at 4096); scaling reuses the images, so
 rebuild the resource for a different raster resolution. Opacity groups remain
 isolated, and gradients, masks, and clips retain their existing raster fallback.
+
+Pass `resolveFont` to shape plain, single-line `<text>` using a caller-provided
+font. Text supports solid fills, single `x` and `y` baseline coordinates,
+`text-anchor`, and `textLength` with `lengthAdjust="spacing"` or
+`lengthAdjust="spacingAndGlyphs"`. Text strokes, nested text elements such as
+`<tspan>` and `<textPath>`, and text in clipped or masked groups or their effect
+definitions are unsupported.
+
+```nim
+import figdraw/svgs/svg
+from figdraw/common/typefaces import FontRef, fontRef, loadTypeface
+
+let ubuntu = loadTypeface("Ubuntu.ttf")
+let label = newSvgMtsdfResource(
+  """<svg viewBox="0 0 120 32">
+    <text x="60" y="22" font-family="Ubuntu" font-size="16"
+      text-anchor="middle" fill="#204060">Hello</text>
+  </svg>""",
+  resolveFont = proc(family: string, size: float32): FontRef =
+    if family == "Ubuntu":
+      fontRef(ubuntu, size)
+    else:
+      nil,
+)
+```
 
 By default, `adaptive = true` uses a cheap raster probe to estimate each path's
 average feature width and increases resolution by 2× or 4× for narrow fills.

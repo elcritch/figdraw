@@ -5,6 +5,7 @@
 ## Parses SVG documents into paths and vector stroke metadata.
 
 import std/[math, strutils, strtabs, tables]
+from std/parsexml import reportComments, reportWhitespace
 
 import pkg/pixie
 include pixie/fileformats/svg
@@ -18,6 +19,7 @@ type
     sekRectangle
     sekCircle
     sekEllipse
+    sekText
 
   SvgStrokeCap* = enum
     sscButt
@@ -47,6 +49,12 @@ type
     clipPathTransforms*, maskTransforms*: seq[SvgAffine]
     sourceTransform*: SvgAffine
 
+  ParsedSvgText* = object
+    value*, fontFamily*: string
+    origin*: Vec2
+    fontSize*, length*, anchor*: float32
+    scaleGlyphs*: bool
+
   ParsedSvgElement* = object
     kind*: SvgSourceElementKind
     fillPath*: Path
@@ -71,6 +79,7 @@ type
     sourceTransform*: SvgAffine
     clipPathIds*, maskIds*: seq[string]
     clipPathTransforms*, maskTransforms*: seq[SvgAffine]
+    text*: ParsedSvgText
 
   ParsedSvgDocument* = object
     width*, height*: int
@@ -571,7 +580,7 @@ proc toStrokeJoin(join: LineJoin): SvgStrokeJoin =
 
 proc parseSvgRoot(data: string): XmlNode =
   try:
-    parseXml(data)
+    parseXml(data, {reportComments, reportWhitespace})
   except CatchableError as error:
     raise newException(PixieError, error.msg)
 
@@ -596,6 +605,8 @@ type ElementState = object
   dashOffset: float32
   clipPathIds, maskIds: seq[string]
   clipPathTransforms, maskTransforms: seq[SvgAffine]
+  fontFamily, fontSize, textAnchor: string
+  preserveSpace: bool
 
 proc declarations(node: XmlNode): Table[string, string] =
   if node.attrs != nil:
@@ -616,6 +627,14 @@ proc resolveState(
   result.state.maskTransforms = @[]
   result.opacity = 1
   let values = node.declarations()
+  if values.getOrDefault("font-family", "inherit") != "inherit":
+    result.state.fontFamily = values["font-family"]
+  if values.getOrDefault("font-size", "inherit") != "inherit":
+    result.state.fontSize = values["font-size"]
+  if values.getOrDefault("text-anchor", "inherit") != "inherit":
+    result.state.textAnchor = values["text-anchor"]
+  if "xml:space" in values:
+    result.state.preserveSpace = values["xml:space"] == "preserve"
   var clean = newElement("g")
   clean.attrs = newStringTable(modeCaseSensitive)
   for key in [
@@ -834,6 +853,57 @@ proc symbolViewport(symbol, use: XmlNode): Mat3 =
       dy = extraY
   result = translate(vec2(dx, dy)) * scale(vec2(sx, sy)) * translate(vec2(-minX, -minY))
 
+proc textCoordinate(value: string): float32 =
+  var number = value
+  number.removeSuffix("px")
+  result = parseFloat(number).float32
+  if classify(result) in {fcNan, fcInf, fcNegInf}:
+    raise newException(PixieError, "SVG text coordinates must be finite")
+
+proc appendText(document: var ParsedSvgDocument, node: XmlNode, state: ElementState) =
+  for child in node:
+    if child.kind == xnElement:
+      raise newException(PixieError, "Unsupported SVG text child: " & child.tag)
+  let value =
+    if state.preserveSpace:
+      node.innerText.multiReplace(("\t", " "), ("\r", " "), ("\n", " "))
+    else:
+      node.innerText.splitWhitespace().join(" ")
+  if value.len == 0 or state.props.fill == "none" or state.props.fillOpacity <= 0:
+    return
+  if state.strokeValue != "none":
+    raise newException(PixieError, "SVG text strokes are unsupported")
+
+  let values = node.declarations()
+  let fontSize = (if state.fontSize.len > 0: state.fontSize else: "16").textCoordinate()
+  let length = values.getOrDefault("textLength", "0").textCoordinate()
+  if fontSize < 0 or length < 0:
+    raise newException(PixieError, "SVG text sizes must be nonnegative")
+  if fontSize == 0:
+    return
+  let anchor =
+    case state.textAnchor
+    of "middle": 0.5'f32
+    of "end": 1.0'f32
+    else: 0.0'f32
+  document.elements.add ParsedSvgElement(
+    kind: sekText,
+    fillColor: state.props.solidFillColor(),
+    sourceTransform: state.props.transform.affine(),
+    text: ParsedSvgText(
+      value: value,
+      fontFamily: state.fontFamily,
+      origin: vec2(
+        values.getOrDefault("x", "0").textCoordinate(),
+        values.getOrDefault("y", "0").textCoordinate(),
+      ),
+      fontSize: fontSize,
+      length: length,
+      anchor: anchor,
+      scaleGlyphs: values.getOrDefault("lengthAdjust") == "spacingAndGlyphs",
+    ),
+  )
+
 proc walkSvg(
     node: XmlNode,
     inherited: ElementState,
@@ -874,6 +944,8 @@ proc walkSvg(
     ids[id].walkSvg(state, document, ids, active & @[id])
   of "defs", "title", "desc", "clipPath", "mask", "linearGradient", "radialGradient":
     discard
+  of "text":
+    document.appendText(node, resolved.state)
   of "path", "line", "polyline", "polygon", "rect", "circle", "ellipse":
     var stack = @[resolved.state.props]
     let elements = node.geometryNode().parseSvgElement(Svg(), stack)

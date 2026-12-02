@@ -110,6 +110,16 @@ suite "SVG raster compositing":
     check output.image[20, 20].a == 255
     check output.image[80, 80].a == 0
 
+  test "rejects text as clip or mask coverage, including through use":
+    for (tag, attribute) in [("clipPath", "clip-path"), ("mask", "mask")]:
+      for content in ["<text x='1' y='8'>A</text>", "<use href='#label'/>"]:
+        let markup =
+          "<svg viewBox='0 0 10 10'><defs><g id='label'><text x='1' y='8'>A</text></g>" &
+          "<" & tag & " id='effect'>" & content & "</" & tag & "></defs>" &
+          "<rect width='10' height='10' " & attribute & "='url(#effect)'/></svg>"
+        expect SvgMtsdfError:
+          discard newSvgMtsdfResource(markup)
+
   test "applies luminance masks to paint and tint":
     let document = parseSvgDocument(
       """

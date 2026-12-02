@@ -1,10 +1,40 @@
 import std/unittest
 import pkg/pixie
+from figdraw/common/typefaces import FontRef, fontRef, loadTypeface
 import figdraw/svgs/svg
 import figdraw/figrender
 import figdraw/software/context
 
 suite "SVG software rendering":
+  test "draws native SVG glyphs at a scaled baseline":
+    let typeface = loadTypeface("Ubuntu.ttf")
+    let svg = newSvgMtsdfResource(
+      """
+<svg viewBox="0 0 56 40">
+  <text x="12" y="24" font-size="16" fill="red">A</text>
+</svg>
+""",
+      resolveFont = proc(family: string, size: float32): FontRef =
+        fontRef(typeface, size),
+    )
+    var list: RenderList
+    discard list.addSvgMtsdf(rect(4, 6, 112, 80), svg)
+    var scene = newRenders()
+    scene.setLayer(0.ZLevel, list)
+    let ctx = newSoftwareContext(workers = 1)
+    let renderer = newFigRenderer(ctx)
+    renderer.renderFrame(scene, vec2(116, 86), clearColor = color(0, 0, 0, 0))
+    let image = ctx.readPixels(rect(0, 0, 0, 0), false)
+    var ink = 0
+    for y in 0 ..< image.height:
+      for x in 0 ..< image.width:
+        if image[x, y].a > 0:
+          inc ink
+          check x in 27 .. 52
+          check y in 26 .. 55
+          check image[x, y].g == 0
+    check ink > 50
+
   test "renders ordered MTSDF fills, circles and line strokes at target scale":
     let svg = newSvgMtsdfResource(
       """

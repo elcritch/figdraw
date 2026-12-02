@@ -18,6 +18,18 @@ suite "SVG path loader":
     check document.elements[0].hasFill
     check document.elements[0].fillPath.computeBounds() == rect(2, 3, 20, 10)
 
+  test "preserves text whitespace when requested and collapses it by default":
+    let document = parseSvgDocument(
+      "<svg viewBox='0 0 80 40'>" & "<text>  A\t B  </text><text>   </text>" &
+        "<g xml:space='preserve'><text>  A\t B\n</text><text>   </text>" &
+        "<text xml:space='default'>  C\t D  </text></g></svg>"
+    )
+    require document.elements.len == 4
+    check document.elements[0].text.value == "A B"
+    check document.elements[1].text.value == "  A  B "
+    check document.elements[2].text.value == "   "
+    check document.elements[3].text.value == "C D"
+
   test "normalizes endpoint arcs for fill and stroke generation":
     let document = parseSvgDocument(
       """
