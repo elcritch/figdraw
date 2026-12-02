@@ -106,6 +106,33 @@ The most stable entry points today are:
 - Scene graph nodes: `import figdraw/fignodes`
 - OpenGL backend: `import figdraw/figrender`
 
+### Standalone bitmaps
+
+Use `import figdraw/bitmap` to allocate, fill, copy, and resize images with Nim 2
+or with Nimony 0.6.4's C backend. Under Nim 2, `Image` is Pixie's own type and
+can be passed directly to FigDraw's renderers. Under Nimony, this module uses a
+scalar implementation and needs only the Nimony standard library.
+
+```nim
+import std/syncio
+import figdraw/bitmap
+
+try:
+  let image = newImage(64, 64)
+  image.fill(rgba(200, 80, 40, 128))
+  let mip = image.resize(32, 32)
+  echo mip.width, " x ", mip.height
+except:
+  quit "Could not create the bitmap", 1
+```
+
+Pixels in `image.data` and values returned by `image[x, y]` use premultiplied
+`ColorRGBX`. Assign a straight-alpha `rgba(r, g, b, a)` to a pixel and the setter
+premultiplies it. Call `image[x, y].rgba` to convert back to straight alpha.
+
+Run the standalone bitmap tests from the project root with
+`nimony c -r --path:src tests/tbitmap.nim`.
+
 ### SVG drawing layers
 
 Import `figdraw/svgs/svg` to load SVGs as ordered paint layers. Ordinary circles,
