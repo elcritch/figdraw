@@ -1,6 +1,6 @@
 ## Replay decoded PDF operators with FigDraw's Pixie rasterization dependency.
 
-import std/[math, options, tables]
+import std/[hashes, math, options, tables, unicode]
 import pkg/pixie
 import pkg/opendocs/pdf/[content, cos, docmodel, filters, gstate, images, text, types]
 
@@ -250,6 +250,75 @@ proc flushPixels(page: var PageRaster) =
     page.ctx.image.fill(color(0, 0, 0, 0))
     page.hasPendingPixels = false
 
+proc textSpacing(
+    gs: var GState, decoder: FontDecoder, codes, decoded: string
+): seq[float64] =
+  ## Record spacing at decoded byte positions so glyph clusters can find their origin.
+  let horizontalScale = gs.text.scale / 100
+  let charSpace = gs.text.charSpace * horizontalScale
+  let wordSpace = gs.text.wordSpace * horizontalScale
+  result = newSeq[float64](decoded.len)
+  var codeStart, byteStart: int
+  var spacing = 0.0
+  while codeStart < codes.len:
+    var codeLen = decoder.codeLen
+    if decoder.composite and decoder.codes.len != 0:
+      # Use the same longest codespace match as OpenDocs.
+      var code = 0
+      codeLen = 0
+      for width in 1 .. min(4, codes.len - codeStart):
+        code = code * 256 + ord(codes[codeStart + width - 1])
+        for space in decoder.codes:
+          if space.len == width and code >= space.lo and code <= space.hi:
+            codeLen = width
+            break
+    if codeLen <= 0 or codeLen > codes.len - codeStart:
+      raise newException(PdfError, "Invalid PDF text code length")
+    var code = 0
+    for index in codeStart ..< codeStart + codeLen:
+      code = code * 256 + ord(codes[index])
+    let byteCount =
+      if decoder.hasCMap and code in decoder.cmap.entries:
+        decoder.cmap.entries[code].len
+      elif byteStart < decoded.len:
+        decoded.runeLenAt(byteStart)
+      else:
+        raise newException(PdfError, "Incomplete decoded PDF text")
+    if byteCount > decoded.len - byteStart:
+      raise newException(PdfError, "Invalid decoded PDF text length")
+    for index in byteStart ..< byteStart + byteCount:
+      result[index] = spacing
+    spacing += charSpace
+    if codeLen == 1 and code == 0x20:
+      spacing += wordSpace
+    codeStart += codeLen
+    byteStart += byteCount
+  if byteStart != decoded.len:
+    raise newException(PdfError, "Unexpected bytes in decoded PDF text")
+  gs.textMatrix = concatMatrix([1.0, 0, 0, 1, spacing, 0], gs.textMatrix)
+
+proc spaceGlyphs(layout: var GlyphArrangement, spacing: seq[float64], scale: float64) =
+  var left = layout.bounding.x
+  var right = layout.bounding.x + layout.bounding.w
+  var contentHash = layout.contentHash
+  for index, glyph in layout.arrangedGlyphs.mpairs:
+    let sourceByte = glyph.source.byteStart.uint64
+    if sourceByte >= spacing.len.uint64:
+      raise newException(PdfError, "PDF glyph source is outside the decoded text")
+    let shift = finiteCoordinate(spacing[sourceByte.int] / scale)
+    if shift != 0:
+      glyph.pos.x += shift
+      glyph.rect.x += shift
+      layout.positions[index].x += shift
+      layout.selectionRects[index].x += shift
+      left = min(left, glyph.rect.x)
+      right = max(right, glyph.rect.x + glyph.rect.w)
+      contentHash = contentHash !& hash(shift)
+  layout.bounding.x = left
+  layout.bounding.w = right - left
+  if contentHash != layout.contentHash:
+    layout.contentHash = !$contentHash
+
 proc showText(
     page: var PageRaster,
     doc: var PdfDoc,
@@ -263,7 +332,23 @@ proc showText(
   if chars.kind != coStr:
     raise newException(PdfError, "PDF text-show operator needs a string")
   let start = gs.textMatrix
+  let charSpace = gs.text.charSpace
+  let wordSpace = gs.text.wordSpace
+  gs.text.charSpace = 0
+  gs.text.wordSpace = 0
   let run = doc.showTextRun(WalkedOp(resources: resources), gs, decoders, chars.sval)
+  gs.text.charSpace = charSpace
+  gs.text.wordSpace = wordSpace
+  let unspacedEnd = gs.textMatrix
+  var spacing: seq[float64]
+  if run.isSome and (charSpace != 0 or wordSpace != 0):
+    if run.get().vert:
+      gs.textMatrix = start
+      discard doc.showTextRun(WalkedOp(resources: resources), gs, decoders, chars.sval)
+    else:
+      # OpenDocs keys decoder entries by WalkedOp depth and resource name.
+      spacing =
+        gs.textSpacing(decoders["0/" & gs.text.fontName], chars.sval, run.get().text)
   let mode = gs.text.renderMode
   let color = page.ctx.fillStyle.color
   if run.isNone or mode == 3 or state.textClip.w <= 0 or state.textClip.h <= 0:
@@ -280,7 +365,7 @@ proc showText(
   let family = if base.kind == coName: base.name else: name
   let frame = page.pageTransform * pdfMatrix(concatMatrix(start, gs.ctm))
   let pixelsPerUnit = length(vec2(frame[1, 0], frame[1, 1]))
-  if pixelsPerUnit <= 0 or gs.text.fontSize == 0:
+  if pixelsPerUnit <= 0 or gs.text.fontSize == 0 or gs.text.scale == 0:
     return
   let size =
     clamp(finiteCoordinate(abs(gs.text.fontSize) * pixelsPerUnit.float64), 1, 256)
@@ -300,7 +385,7 @@ proc showText(
   if fontValue.size <= 0:
     raise newException(PdfError, "PDF font resolver returned a nonpositive size")
   let style = fs(fontValue, fill(color.rgba))
-  let layout = typeset(
+  var layout = typeset(
     rect(0, 0, 0, 0), [(style, run.get().text)], minContent = true, wrap = false
   )
   if layout.arrangedGlyphs.len == 0:
@@ -315,11 +400,14 @@ proc showText(
   let fontScale = gs.text.fontSize / fontValue.size.float64
   var horizontal = fontScale * gs.text.scale / 100
   if bounds.x > 0 and baseline > 0:
-    let dx = gs.textMatrix[4] - start[4]
-    let dy = gs.textMatrix[5] - start[5]
+    let dx = unspacedEnd[4] - start[4]
+    let dy = unspacedEnd[5] - start[5]
     let advance = (dx * start[0] + dy * start[1]) / baseline
     if advance != 0:
       horizontal = advance / bounds.x.float64
+  if spacing.len > 0:
+    layout.spaceGlyphs(spacing, horizontal)
+  let spacedBounds = layout.layoutContentSize()
   let first = layout.arrangedGlyphs[0]
   let transform =
     frame * translate(vec2(0, finiteCoordinate(gs.text.rise))) *
@@ -328,11 +416,37 @@ proc showText(
   page.flushPixels()
   page.output.layers.add PdfLayer(
     kind: plText,
-    bounds: rect(0, 0, bounds.x, bounds.y),
+    bounds: rect(0, 0, spacedBounds.x, layout.bounding.h),
     layout: layout,
     transform: transform,
     clip: state.textClip,
   )
+
+proc applyJpegDecode(image: Image, raw: PdfRawImage) =
+  if raw.isMask or raw.cs.kind notin {ckDeviceGray, ckDeviceRGB}:
+    return
+  var channels: array[3, array[256, uint8]]
+  var identity = true
+  for index, (lo, hi) in raw.decode:
+    if classify(lo) in {fcNan, fcInf, fcNegInf} or
+        classify(hi) in {fcNan, fcInf, fcNegInf}:
+      raise newException(PdfError, "PDF image decode values must be finite")
+    if (lo, hi) != (0.0, 1.0):
+      identity = false
+    for sample in 0 .. 255:
+      let fraction = sample.float64 / 255
+      let value = (1 - fraction) * lo + fraction * hi
+      channels[index][sample] = uint8(round(clamp(value, 0, 1) * 255))
+  if identity:
+    return
+  if raw.cs.kind == ckDeviceGray:
+    for pixel in image.data.mitems:
+      let gray = channels[0][pixel.r]
+      pixel = rgbx(gray, gray, gray, pixel.a)
+  else:
+    for pixel in image.data.mitems:
+      pixel =
+        rgbx(channels[0][pixel.r], channels[1][pixel.g], channels[2][pixel.b], pixel.a)
 
 proc paintImage(
     page: var PageRaster, raw: PdfRawImage, transform: Mat3, maxPixels: int
@@ -347,6 +461,7 @@ proc paintImage(
       let jpeg = decodeImage(raw.samples)
       if jpeg.width != raw.width or jpeg.height != raw.height:
         raise newException(PdfError, "PDF image dimensions differ from its JPEG stream")
+      jpeg.applyJpegDecode(raw)
       jpeg
     elif raw.coded:
       raise newException(PdfError, "Unsupported PDF image encoding")
@@ -392,6 +507,15 @@ proc mappedRect(origin, size: Vec2, transform: Mat3): Option[Rect] =
     let wh = max(a, b) - pos
     result = some(rect(pos.x, pos.y, wh.x, wh.y))
 
+proc rectangleBounds(points: array[5, Vec2], count: int): Option[Rect] =
+  if count == 4 or (count == 5 and points[0] == points[4]):
+    let (a, b, c, d) = (points[0], points[1], points[2], points[3])
+    if (a.x == b.x and b.y == c.y and c.x == d.x and d.y == a.y) or
+        (a.y == b.y and b.x == c.x and c.y == d.y and d.x == a.x):
+      let pos = min(a, c)
+      let size = max(a, c) - pos
+      result = some(rect(pos.x, pos.y, size.x, size.y))
+
 proc clipText(state: var PaintState, bounds: Option[Rect]) =
   if bounds.isNone:
     state.complexClip = true
@@ -418,6 +542,8 @@ proc renderOps(
     path = newPath()
     hasPath = false
     pathBounds: Option[Rect]
+    pathPoints: array[5, Vec2]
+    pointCount = 0
     clipPath = false
     clipRule = NonZero
     current, subpath: Vec2
@@ -482,25 +608,34 @@ proc renderOps(
     of "gs":
       doc.externalState(resources, op.checkedOperands(1)[0].asName(), ctx, paint)
     of "m":
-      hasPath = true
       pathBounds = none(Rect)
       current = transform * op.checkedOperands(2).point()
+      pointCount = if hasPath: 0 else: 1
+      pathPoints[0] = current
+      hasPath = true
       subpath = current
       path.moveTo(current)
     of "l":
       hasPath = true
       pathBounds = none(Rect)
       current = transform * op.checkedOperands(2).point()
+      if pointCount > 0 and pointCount < pathPoints.len:
+        pathPoints[pointCount] = current
+        inc pointCount
+      else:
+        pointCount = 0
       path.lineTo(current)
     of "c":
       hasPath = true
       pathBounds = none(Rect)
+      pointCount = 0
       let args = op.checkedOperands(6)
       current = transform * args.point(4)
       path.bezierCurveTo(transform * args.point(), transform * args.point(2), current)
     of "v":
       hasPath = true
       pathBounds = none(Rect)
+      pointCount = 0
       let args = op.checkedOperands(4)
       let last = current
       current = transform * args.point(2)
@@ -508,10 +643,14 @@ proc renderOps(
     of "y":
       hasPath = true
       pathBounds = none(Rect)
+      pointCount = 0
       let args = op.checkedOperands(4)
       current = transform * args.point(2)
       path.bezierCurveTo(transform * args.point(), current, current)
     of "h":
+      if pointCount > 0:
+        pathBounds = rectangleBounds(pathPoints, pointCount)
+        pointCount = 0
       path.closePath()
       current = subpath
     of "re":
@@ -523,6 +662,7 @@ proc renderOps(
           mappedRect(origin, size, transform)
         else:
           none(Rect)
+      pointCount = 0
       hasPath = true
       subpath = transform * origin
       current = subpath
@@ -545,11 +685,17 @@ proc renderOps(
         page.hasPendingPixels = true
       if clipPath:
         ctx.clip(path, clipRule)
-        paint.clipText(pathBounds)
+        let bounds =
+          if pointCount > 0:
+            rectangleBounds(pathPoints, pointCount)
+          else:
+            pathBounds
+        paint.clipText(bounds)
         clipPath = false
       path = newPath()
       hasPath = false
       pathBounds = none(Rect)
+      pointCount = 0
     of "Tj", "'", "\"":
       let args = op.checkedOperands(if op.name == "\"": 3 else: 1)
       if op.name == "\"":

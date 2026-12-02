@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-- Add opt-in PDF drawing layers and a Siwin viewer. OpenDocs parses each page,
-  and FigDraw renders its text through the shared glyph cache.
-
 - Report intrinsic text widths and glyph bounds without implicit font-size padding.
 
 - Add `NfInverseRectMaskContent` to cut a rounded rectangle out of a node's
@@ -35,6 +32,9 @@
   and cluster lookups were quadratic. Add `tests/bench_text_layout.nim`.
 
 - Add opt-in compact CBOR scene interchange with text and image resource resolvers.
+
+- Add opt-in PDF drawing layers and a Siwin viewer. OpenDocs parses each page,
+  and FigDraw renders its text through the shared glyph cache.
 
 - Add an SVG image-rendering mode with separately cached fill and stroke
   layers, and let the Siwin viewer toggle between image and MTSDF modes.

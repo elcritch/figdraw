@@ -27,6 +27,7 @@ jobs:
             renderer: opengl
             nimflags: '-d:figdraw.opengl=on -d:figdraw.vulkan=off'
             force_opengl: '1'
+            pdf: true
           - os: ubuntu-24.04
             display: x11
             renderer: vulkan
@@ -265,7 +266,8 @@ jobs:
 
     - name: Install Deps
       # Cached checkouts can predate new tags or updates to branch-pinned deps.
-      run: atlas install --update -t:8 --features:windy,sdl2,siwin,harfbuzz,uirelays
+      # The PDF-enabled cell includes tpdf and siwin_pdf in the existing test task.
+      run: atlas install --update -t:8 --features:windy,sdl2,siwin,harfbuzz,uirelays${{ matrix.pdf && ',pdf' || '' }}
 
     # - name: Build Surfer Examples
     #   if: runner.os == 'Linux' && matrix.display == 'wayland'
