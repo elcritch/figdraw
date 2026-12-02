@@ -54,6 +54,31 @@ suite "SVG drawing layers":
     check list.nodes[3].textLayout.spanColors[0] == tint
     check layer.textLayout.spanColors[0] == fill(rgba(255, 0, 0, 255))
 
+  test "uses one line of height for single-word and multi-word text":
+    let typeface = loadTypeface("Ubuntu.ttf")
+    let svg = newSvgMtsdfResource(
+      """
+<svg viewBox="0 0 160 60" font-family="Ubuntu" font-size="16">
+  <text x="10" y="20">ABC</text>
+  <text x="10" y="40">AB CD EF GH</text>
+</svg>
+""",
+      resolveFont = proc(family: string, size: float32): FontRef =
+        fontRef(typeface, size),
+    )
+    var list: RenderList
+    discard list.addSvgMtsdf(rect(0, 0, 160, 60), svg)
+    var textBoxes: seq[Rect]
+    for node in list.nodes:
+      if node.kind == nkText:
+        textBoxes.add node.screenBox
+    require textBoxes.len == 2
+    let lineHeight = svg.layers[0].textLayout.fonts[0].lineHeight
+    check lineHeight > 0
+    check textBoxes[0].h == lineHeight
+    check textBoxes[1].h == lineHeight
+    check textBoxes[1].w > textBoxes[0].w
+
   test "preserves ordered paints, vector primitives and ellipse geometry":
     let svg = newSvgMtsdfResource(mixedSvg, longEdge = 64)
     check svg.size == vec2(80, 40)

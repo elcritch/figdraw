@@ -5,6 +5,7 @@
 ## Parses SVG documents into paths and vector stroke metadata.
 
 import std/[math, strutils, strtabs, tables]
+from std/parsexml import reportComments, reportWhitespace
 
 import pkg/pixie
 include pixie/fileformats/svg
@@ -579,7 +580,7 @@ proc toStrokeJoin(join: LineJoin): SvgStrokeJoin =
 
 proc parseSvgRoot(data: string): XmlNode =
   try:
-    parseXml(data)
+    parseXml(data, {reportComments, reportWhitespace})
   except CatchableError as error:
     raise newException(PixieError, error.msg)
 

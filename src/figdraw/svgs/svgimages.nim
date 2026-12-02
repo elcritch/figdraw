@@ -427,8 +427,8 @@ proc addSvgText(
     if glyphFont.fontId notin resource.textFonts:
       resource.textFonts[glyphFont.fontId] = fontRef(getFigFont(glyphFont.fontId))
 
-  let size = layout.layoutContentSize()
-  var width = size.x
+  let height = layout.bounding.h
+  var width = layout.layoutContentSize().x
   var scaleX = 1.0'f32
   if text.length > 0 and width > 0:
     if text.scaleGlyphs:
@@ -448,7 +448,7 @@ proc addSvgText(
     paint: element.fillColor,
     transform: transform,
     textLayout: move layout,
-    textBounds: rect(0, 0, width / scaleX, size.y),
+    textBounds: rect(0, 0, width / scaleX, height),
   )
 
 proc newSvgMtsdfResource*(
