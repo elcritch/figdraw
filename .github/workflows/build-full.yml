@@ -12,7 +12,7 @@ on:
 jobs:
   tests:
     if: github.event_name != 'release'
-    name: ${{ matrix.os }}-${{ matrix.display }}-${{ matrix.renderer }}-devel
+    name: ${{ matrix.os }}-${{ matrix.display }}-${{ matrix.renderer }}-nim-2.2.12
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -110,8 +110,8 @@ jobs:
       run: |
         for source in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do
           if [[ -f "$source" ]]; then
-            sudo sed -i \
-              's@https\?://azure.archive.ubuntu.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
+            sudo sed -Ei \
+              's@mirror\+file:/+etc/apt/apt-mirrors\.txt|https?://(azure|[a-z0-9-]+\.ec2)\.archive\.ubuntu\.com/ubuntu@https://archive.ubuntu.com/ubuntu@g' \
               "$source"
           fi
         done
@@ -192,57 +192,6 @@ jobs:
         ls -la /usr/share/vulkan/icd.d || true
         vulkaninfo --summary || true
 
-    - name: Install GrabNim
-      run: |
-        curl --fail --location --silent --show-error \
-          https://codeberg.org/janAkali/grabnim/raw/branch/master/misc/install.sh \
-          --output "$RUNNER_TEMP/grabnim-install.sh"
-        sh "$RUNNER_TEMP/grabnim-install.sh"
-        echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
-
-    - name: Install Nim devel nightly
-      if: runner.os != 'Windows'
-      env:
-        GRABNIM_GITHUB_TOKEN: ${{ github.token }}
-      run: |
-        grabnim devel
-        nim_root="$(grabnim path devel | tr -d '\r\"')"
-        "$nim_root/bin/nim" c -d:release --out:"$nim_root/bin/nifler" \
-          "$nim_root/dist/nimony/src/nifler/nifler.nim"
-        "$nim_root/bin/nim" c -d:release --out:"$nim_root/bin/nifmake" \
-          "$nim_root/dist/nimony/src/nifmake/nifmake.nim"
-        echo "$nim_root/bin" >> "$GITHUB_PATH"
-
-    - name: Install Nim devel nightly (Windows)
-      if: runner.os == 'Windows'
-      env:
-        GRABNIM_GITHUB_TOKEN: ${{ github.token }}
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        archive="$RUNNER_TEMP/windows_x64.zip"
-        extracted="$RUNNER_TEMP/nim-devel-extracted"
-        curl --fail --location --silent --show-error \
-          https://github.com/nim-lang/nightlies/releases/download/latest-devel/windows_x64.zip \
-          --output "$archive"
-        digest="$(gh api repos/nim-lang/nightlies/releases/tags/latest-devel \
-          --jq '.assets[] | select(.name == "windows_x64.zip") | .digest')"
-        printf '%s  %s\n' "${digest#sha256:}" "$archive" | sha256sum --check -
-        mkdir -p "$extracted"
-        unzip -q "$archive" -d "$extracted"
-        grabnim_root="$(cygpath -u "$LOCALAPPDATA")/grabnim"
-        mkdir -p "$grabnim_root"
-        mv "$extracted"/nim-* "$grabnim_root/nim-devel"
-        grabnim devel
-        nim_root="$(grabnim path devel | tr -d '\r\"')"
-        nim_root="$(cygpath -u "$nim_root")"
-        export PATH="/c/msys64/mingw64/bin:$nim_root/bin:$PATH"
-        "$nim_root/bin/nim.exe" c -d:release --out:"$nim_root/bin/nifler.exe" \
-          "$nim_root/dist/nimony/src/nifler/nifler.nim"
-        "$nim_root/bin/nim.exe" c -d:release --out:"$nim_root/bin/nifmake.exe" \
-          "$nim_root/dist/nimony/src/nifmake/nifmake.nim"
-        cygpath -w "$nim_root/bin" >> "$GITHUB_PATH"
-        printf '%s\n' 'C:\msys64\mingw64\bin' >> "$GITHUB_PATH"
-
     - name: Install Atlas
       run: |
         curl -fsSL https://raw.githubusercontent.com/nim-lang/atlas/HEAD/install.sh | bash -
@@ -256,12 +205,13 @@ jobs:
       uses: actions/cache@v4
       with:
         path: deps/
-        key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.display }}-${{ matrix.renderer }}-nim-devel-${{ hashFiles('figdraw.nimble') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ matrix.display }}-${{ matrix.renderer }}-nim-2.2.12-${{ hashFiles('figdraw.nimble') }}
 
-    - name: Nim version
-      run: |
-        command -v nim
-        nim -v
+    - name: Install Nim 2.2.12
+      run: atlas env 2.2.12 --binary --github-path
+
+    - name: Check compiler version
+      run: nim --version | grep -F 'Nim Compiler Version 2.2.12 '
 
     - name: Install Deps
       # Cached checkouts can predate new tags or updates to branch-pinned deps.
@@ -420,7 +370,7 @@ jobs:
       if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: tests-output-${{ runner.os }}-${{ matrix.display }}-${{ matrix.renderer }}-nim-devel
+        name: tests-output-${{ runner.os }}-${{ matrix.display }}-${{ matrix.renderer }}-nim-2.2.12
         path: |
           tests/output/
           ${{ runner.temp }}/weston.log
