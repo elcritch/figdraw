@@ -33,6 +33,11 @@ feature "harfbuzz":
   discard # Kept for compatibility with existing Atlas configurations.
 feature "textBackendHarfbuzzy":
   discard
+feature "textBackendHarfnimBidi":
+  requires "gh:elcritch/harfbuzzy#b0268cfd35b325d5e4cc315da9e3a18f109691be"
+feature "textBackendHarfnim":
+  requires "gh:elcritch/harfbuzzy#b0268cfd35b325d5e4cc315da9e3a18f109691be"
+  requires "gh:elcritch/harfnim#fix/unicode-space-advances"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":

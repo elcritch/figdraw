@@ -4,6 +4,10 @@
 
 - Build the native FigDraw library and its bindings with Nim 2.4.2 and
   Binny's `feat/nimony-consumer` branch.
+- Add the experimental `textBackendHarfnim` Atlas feature for Nim shaping,
+  bidirectional text, and glyph outline rasterization.
+- Add the `textBackendHarfnimBidi` Atlas feature for native HarfBuzz shaping
+  with HarfNim bidirectional analysis.
 
 - Draw plain SVG text through the normal FigDraw font layout and glyph cache
   when the caller provides a font resolver.

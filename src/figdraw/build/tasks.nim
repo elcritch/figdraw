@@ -126,9 +126,12 @@ when defined(feature.figdraw.sharedlib):
     if producerVulkan and not producerOpenGl:
       nativeBuild.linkerArgs.add pkgConfigFlags("libs", ["vulkan"]).splitWhitespace()
     when defined(figdraw.harfbuzz):
-      nativeBuild.linkerArgs.add(
-        pkgConfigFlags("libs", ["harfbuzz", "fribidi"]).splitWhitespace()
-      )
+      let shaperLibraries =
+        when defined(feature.harfbuzzy.harfnimBidi):
+          @["harfbuzz"]
+        else:
+          @["harfbuzz", "fribidi"]
+      nativeBuild.linkerArgs.add pkgConfigFlags("libs", shaperLibraries).splitWhitespace()
 
   proc nativeCommand*(arguments: openArray[string]): string =
     for index, argument in arguments:
