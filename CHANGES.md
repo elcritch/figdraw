@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Build the native FigDraw library and its bindings with Nim 2.4.2 and
-  Binny's `feat/nimony-consumer` branch.
+  Binny 0.14.1 or later.
 - Add the experimental `textBackendHarfnim` Atlas feature for Nim shaping,
   bidirectional text, and glyph outline rasterization.
 - Add the `textBackendHarfnimBidi` Atlas feature for native HarfBuzz shaping

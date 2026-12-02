@@ -63,7 +63,7 @@ feature "metal":
   requires "https://github.com/elcritch/metalx#head"
 feature "sharedlib":
   requires "nim >= 2.4.2"
-  requires "gh:elcritch/binny#feat/nimony-consumer"
+  requires "gh:elcritch/binny >= 0.14.1"
 
 when defined(feature.figdraw.sharedlib):
   import std/os
