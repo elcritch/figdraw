@@ -36,6 +36,9 @@
 
 - Add opt-in compact CBOR scene interchange with text and image resource resolvers.
 
+- Add opt-in PDF drawing layers and a Siwin viewer. OpenDocs parses each page,
+  and FigDraw renders its text through the shared glyph cache.
+
 - Add an SVG image-rendering mode with separately cached fill and stroke
   layers, and let the Siwin viewer toggle between image and MTSDF modes.
 
