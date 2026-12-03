@@ -2064,6 +2064,10 @@ proc renderFrame*[BackendState; Input: RenderInput](
     except CatchableError as exc:
       if renderer.ctx.kind() == rbOpenGL or not allowOpenGlFallback:
         raise
+      if not renderer.contextActivation.isNil:
+        # Window hosts may skip binding their OpenGL context while another
+        # backend presents; bind it before creating the fallback context.
+        renderer.contextActivation(renderer)
       renderer.useOpenGlFallback(exc.msg)
       renderer.ctx.beginFrame(
         frameSize, clearMain = clearMain, clearMainColor = clearColor

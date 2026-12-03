@@ -53,8 +53,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Includes the Cocoa marked-text fix under review in siwin PR #63.
-  requires "siwin#aecbec9"
+  # Lets Metal skip the hidden Cocoa GL flush (siwin PR #66).
+  requires "gh:elcritch/siwin#metal-no-gl-swap"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
