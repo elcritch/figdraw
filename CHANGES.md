@@ -12,6 +12,8 @@
   `default(Utf8Runes)` instead of `nil`. Requires Nim 2.2.12 and thetos.
 - Traverse `RenderFragments` children without copying edge tables, and move
   nodes instead of copying them in `materialize` and `Renders.setLayer`.
+- Find a fragment's attachment through a non-owning parent link, so
+  `moveFragment` and `removeFragment` no longer search the whole graph.
 
 - Add the experimental `textBackendHarfnim` Atlas feature for Nim shaping,
   bidirectional text, and glyph outline rasterization.

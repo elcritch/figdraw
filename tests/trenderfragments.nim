@@ -382,6 +382,49 @@ suite "RenderFragments APIs":
     check fragments.childIds(parentRoot) == @[30]
     check fragments.materialize()[0.ZLevel].nodes.len == 3
 
+  test "parent links follow moves, removals and base index shifts":
+    proc single(id: int): RenderList =
+      discard result.addRoot(testFig(id))
+
+    let fragments = newRenderFragments()
+    let root = fragments.addRoot(0.ZLevel, testFig(10))
+    let a = fragments.attachChildFragment(0.ZLevel, root, 0, single(20))
+    let aRoot = fragments.fragmentRoots(a)[0]
+    let b = fragments.attachChildFragment(aRoot, 0, single(30))
+    let bRoot = fragments.fragmentRoots(b)[0]
+    let c = fragments.attachChildFragment(bRoot, 0, single(40))
+    let other = fragments.attachChildFragment(0.ZLevel, root, 1, single(50))
+    let otherRoot = fragments.fragmentRoots(other)[0]
+
+    # A grandparent cannot move beneath its grandchild.
+    expect RenderFragmentError:
+      discard fragments.moveFragment(a, fragments.fragmentRoots(c)[0], 0)
+
+    # Reparent `c` into a different owner, then remove it from there.
+    let movedC = fragments.moveFragment(c, otherRoot, 0)
+    check fragments.childIds(bRoot).len == 0
+    check fragments.childIds(otherRoot) == @[40]
+    fragments.removeFragment(movedC)
+    check fragments.childIds(otherRoot).len == 0
+    check not fragments.isValid(movedC)
+
+    # Base inserts shift physical indexes; parent links still find `a`.
+    discard fragments.insertRoot(0.ZLevel, testFig(5), 0)
+    discard fragments.insertChild(0.ZLevel, 1.FigIdx, testFig(15), 0)
+    let newRoot = fragments.nodeCursor(0.ZLevel, 1.FigIdx)
+    check fragments.childIds(newRoot) == @[15, 20, 50]
+    let movedA = fragments.moveFragment(a, newRoot, 2)
+    check fragments.childIds(newRoot) == @[15, 50, 20]
+    check fragments.childIds(fragments.fragmentRoots(movedA)[0]) == @[30]
+
+    # Removing an owner detaches its nested fragments.
+    fragments.removeFragment(movedA)
+    check not fragments.isValid(b)
+    expect RenderFragmentError:
+      fragments.removeFragment(b)
+    check fragments.childIds(newRoot) == @[15, 50]
+    check fragments.materialize()[0.ZLevel].nodes.mapIt(it.nodeId()) == @[5, 10, 15, 50]
+
   test "moves an empty fragment slot before restoring its contents":
     let fragments = newRenderFragments()
     let root = fragments.addRoot(0.ZLevel, testFig(10))
