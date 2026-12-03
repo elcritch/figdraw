@@ -66,6 +66,12 @@
 - Preserve fractional image and distance-field rectangles on GPU backends so
   SVG fills and strokes stay aligned instead of snapping independently.
 
+## 0.50.2
+
+- Skip Siwin's hidden OpenGL and software surface flushes on macOS while a
+  Metal layer presents frames. Resume the OpenGL flush if rendering falls back
+  to OpenGL.
+
 ## 0.50.1
 
 - Build the native FigDraw library and its bindings with Nim 2.4.2 and

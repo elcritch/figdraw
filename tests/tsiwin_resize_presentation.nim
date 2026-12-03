@@ -56,6 +56,25 @@ when defined(macosx) and (UseMetalBackend or UseVulkanBackend):
     check abs(components[2].float32 - expected.b) < 0.001'f32
     check abs(components[3].float32 - expected.a) < 0.001'f32
 
+when defined(macosx) and UseMetalBackend and UseOpenGlFallback:
+  import std/parseutils
+  import darwin/app_kit/nsopengl
+  import opengl
+
+  proc clearCurrentContext(
+    context: typedesc[NSOpenGLContext]
+  ) {.objc: "clearCurrentContext".}
+
+  type FailingMetalContext = ref object of BackendContext
+
+  method kind(ctx: FailingMetalContext): RendererBackendKind =
+    rbMetal
+
+  method beginFrame(
+      ctx: FailingMetalContext, frameSize: Vec2, clearMain: bool, clearMainColor: Color
+  ) =
+    raise newException(ValueError, "Metal frame failed")
+
 suite "siwin resize presentation":
   test "keeps the last Metal frame unscaled and fills exposed space":
     when defined(macosx) and (UseMetalBackend or UseVulkanBackend):
@@ -78,5 +97,79 @@ suite "siwin resize presentation":
       finally:
         if window.opened:
           window.close()
+    else:
+      skip()
+
+  test "Metal presentation skips the hidden siwin surface flush":
+    when defined(macosx) and UseMetalBackend and UseOpenGlFallback:
+      if runtimeForceOpenGlRequested():
+        skip()
+      else:
+        let
+          renderer =
+            newFigRenderer(atlasSize = 192, backendState = SiwinRenderBackend())
+          popupRenderer =
+            newFigRenderer(atlasSize = 192, backendState = SiwinRenderBackend())
+          window = newSiwinWindow(
+            size = ivec2(320, 220), title = "figdraw hidden surface flush test"
+          )
+          popup = newSiwinPopupWindow(
+            window, PopupPlacement(anchorRectSize: ivec2(1, 1), size: ivec2(80, 40))
+          )
+        try:
+          require window of WindowCocoaOpengl
+          require popup of WindowCocoaSoftwareRendering
+          let glWindow = WindowCocoaOpengl(window)
+          check glWindow.openglPresentEnabled
+          renderer.setupBackend(window)
+          popupRenderer.setupBackend(popup)
+          require renderer.backendKind() == rbMetal
+          check not glWindow.openglPresentEnabled
+          check not WindowCocoaSoftwareRendering(popup).softwarePresentEnabled
+        finally:
+          if popup.opened:
+            popup.close()
+          if window.opened:
+            window.close()
+    else:
+      skip()
+
+  test "OpenGL fallback re-enables the siwin surface flush":
+    when defined(macosx) and UseMetalBackend and UseOpenGlFallback:
+      if runtimeForceOpenGlRequested():
+        skip()
+      else:
+        let
+          renderer =
+            newFigRenderer(atlasSize = 192, backendState = SiwinRenderBackend())
+          window = newSiwinWindow(
+            size = ivec2(320, 220), title = "figdraw OpenGL fallback test"
+          )
+        try:
+          require window of WindowCocoaOpengl
+          let glWindow = WindowCocoaOpengl(window)
+          renderer.setupBackend(window)
+          require renderer.backendKind() == rbMetal
+          check not glWindow.openglPresentEnabled
+          window.firstStep()
+          glWindow.makeCurrent()
+          let glsl = cast[cstring](glGetString(GL_SHADING_LANGUAGE_VERSION))
+          var version: float
+          # macOS CI can provide only a legacy software OpenGL context.
+          if glsl.isNil or parseFloat($glsl, version) == 0 or version < 3.30:
+            skip()
+          else:
+            # Siwin leaves the context unbound while Metal presents.
+            NSOpenGLContext.clearCurrentContext()
+            renderer.ctx = FailingMetalContext()
+            var renders = newRenders()
+            renderer.beginFrame()
+            renderer.renderFrame(renders, window.logicalSize())
+            renderer.endFrame()
+            check renderer.backendKind() == rbOpenGL
+            check glWindow.openglPresentEnabled
+        finally:
+          if window.opened:
+            window.close()
     else:
       skip()
