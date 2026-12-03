@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Share heavy `Fig` payloads instead of deep-copying them. `GlyphArrangement`
+  keeps its glyph, line and span storage in a thetos `Box`, `Utf8Runes` is an
+  immutable boxed buffer instead of a `ref`, and `drawOps` is a boxed
+  `DrawOps`. Copying a text or drawable `Fig` now costs atomic refcount
+  increments; writing through a `var` copies the storage only when it is
+  shared. Build arrangements with `initGlyphArrangement(...)` instead of a
+  `GlyphArrangement(textLayout: ..., spans: ...)` literal, and use
+  `default(Utf8Runes)` instead of `nil`. Requires Nim 2.2.12 and thetos.
+- Traverse `RenderFragments` children without copying edge tables, and move
+  nodes instead of copying them in `materialize` and `Renders.setLayer`.
+
 - Add the experimental `textBackendHarfnim` Atlas feature for Nim shaping,
   bidirectional text, and glyph outline rasterization.
 - Add the `textBackendHarfnimBidi` Atlas feature for native HarfBuzz shaping

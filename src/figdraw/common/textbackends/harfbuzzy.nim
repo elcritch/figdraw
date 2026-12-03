@@ -831,8 +831,8 @@ proc typesetPrepared(
 ): GlyphArrangement =
   threadEffects:
     AppMainThread
-  result = GlyphArrangement(
-    contentHash: contentHash, textLayout: FigTextLayout(sourceRunes: decoded.runes)
+  result = initGlyphArrangement(
+    contentHash = contentHash, textLayout = FigTextLayout(sourceRunes: decoded.runes)
   )
   var
     pen = vec2(0, 0)

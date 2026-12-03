@@ -1,6 +1,7 @@
 import std/[tables, hashes]
 export tables, hashes
 
+import thetos/box
 import ./figbasics
 export figbasics
 
@@ -42,6 +43,13 @@ type
     of dkFilledQuad:
       quadVertices*: array[4, Vec2]
 
+  DrawOps* = object
+    ## Drawable operations shared between copies of a `Fig`.
+    ##
+    ## Copying costs an atomic refcount increment. Writes through a `var`
+    ## (`add`, `[]=`, `mitems`) copy the operations first when they are shared.
+    ops: Box[seq[DrawableOp]]
+
   RenderList* = object
     nodes*: seq[Fig]
     rootIds*: seq[FigIdx]
@@ -82,7 +90,7 @@ type
       drawStroke*: RenderStroke
       drawSteps*: uint16
       drawAa*: float32
-      drawOps*: seq[DrawableOp]
+      drawOps*: DrawOps
     of nkImage:
       image*: ImageStyle
     of nkMsdfImage:
@@ -115,6 +123,61 @@ proc `$`*(id: FigIdx): string =
 proc `+`*(a, b: FigIdx): FigIdx {.borrow.}
 proc `<=`*(a, b: FigIdx): bool {.borrow.}
 proc `==`*(a, b: FigIdx): bool {.borrow.}
+
+var emptyDrawOps {.threadvar.}: seq[DrawableOp]
+
+func toDrawOps*(ops: sink seq[DrawableOp]): DrawOps =
+  if ops.len > 0:
+    result.ops = box(ops)
+
+converter toDrawOpsConverter*(ops: sink seq[DrawableOp]): DrawOps =
+  ## Keeps `drawOps: @[op]` and `node.drawOps = ops` source compatible.
+  toDrawOps(ops)
+
+func opsSeq(ops: DrawOps): lent seq[DrawableOp] {.inline.} =
+  if ops.ops.isEmpty:
+    {.cast(gcsafe), cast(noSideEffect).}:
+      return emptyDrawOps
+  {.cast(raises: []).}:
+    result = ops.ops[]
+
+func asSeq*(ops: DrawOps): lent seq[DrawableOp] {.inline.} =
+  ## Borrows the operations without copying them.
+  ops.opsSeq()
+
+func len*(ops: DrawOps): int {.inline.} =
+  ops.opsSeq().len
+
+func `[]`*(ops: DrawOps, index: int): lent DrawableOp {.inline.} =
+  ops.opsSeq()[index]
+
+func `[]`*(ops: var DrawOps, index: int): var DrawableOp {.inline.} =
+  ops.ops.mget()[index]
+
+func `[]=`*(ops: var DrawOps, index: int, op: sink DrawableOp) {.inline.} =
+  ops.ops.mget()[index] = op
+
+func add*(ops: var DrawOps, op: sink DrawableOp) =
+  ops.ops.mget().add op
+
+func add*(ops: var DrawOps, more: openArray[DrawableOp]) =
+  if more.len > 0:
+    ops.ops.mget().add more
+
+iterator items*(ops: DrawOps): lent DrawableOp =
+  for op in ops.opsSeq():
+    yield op
+
+iterator mitems*(ops: var DrawOps): var DrawableOp =
+  if not ops.ops.isEmpty:
+    for op in ops.ops.mget().mitems:
+      yield op
+
+func sameDrawOps*(a, b: DrawOps): bool {.inline.} =
+  ## True when both share one operation snapshot. O(1).
+  if a.ops.isEmpty or b.ops.isEmpty:
+    return a.ops.isEmpty and b.ops.isEmpty
+  unsafeAddr(a.opsSeq()) == unsafeAddr(b.opsSeq())
 
 proc validIdx(list: RenderList, idx: FigIdx): bool =
   idx.int >= 0 and idx.int < list.nodes.len

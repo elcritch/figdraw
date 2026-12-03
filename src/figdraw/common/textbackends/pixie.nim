@@ -229,7 +229,9 @@ proc typeset*(
   ## Typesets with Pixie, then converts to FigDraw's backend-neutral data.
   threadEffects:
     AppMainThread
-  typesetWithSource(box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, nil, [])
+  typesetWithSource(
+    box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, Utf8Runes(), []
+  )
 
 proc typesetSourceSpans*(
     box: Rect,

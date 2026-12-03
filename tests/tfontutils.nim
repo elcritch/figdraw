@@ -159,8 +159,8 @@ suite "fontutils":
     check iterated == runes.len
     let sourceRunes = source.toRunes()
     let converted: Utf8Runes = sourceRunes
-    let arrangement = GlyphArrangement(
-      textLayout: FigTextLayout(sourceRunes: sourceRunes, runes: sourceRunes)
+    let arrangement = initGlyphArrangement(
+      textLayout = FigTextLayout(sourceRunes: sourceRunes, runes: sourceRunes)
     )
     let materialized: seq[Rune] = runes
     proc legacyRuneCount(values: seq[Rune]): int =
@@ -228,15 +228,15 @@ suite "fontutils":
     check arrangement.positions[0] == vec2(3, 2)
 
   test "content measurement uses the first covering font span":
-    var layout = GlyphArrangement(
-      spans: @[0 .. 1, 0 .. 4, 3 .. 4, 10 .. 10],
-      fonts: @[
+    var layout = initGlyphArrangement(
+      spans = @[0 .. 1, 0 .. 4, 3 .. 4, 10 .. 10],
+      fonts = @[
         GlyphFont(lineHeight: 10),
         GlyphFont(lineHeight: 20),
         GlyphFont(lineHeight: 30),
         GlyphFont(lineHeight: 40),
       ],
-      textLayout: FigTextLayout(runes: initUtf8Runes("AA BB CC DD")),
+      textLayout = FigTextLayout(runes: initUtf8Runes("AA BB CC DD")),
     )
     check layout.calcMinMaxContent().maxSize.y == 80
     swap(layout.spans[1], layout.spans[3])
@@ -250,10 +250,10 @@ suite "fontutils":
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 14, descentAdj: 10)
       positions = @[vec2(0, 0), vec2(10, 0), vec2(20, 0)]
       rects = @[rect(0, 0, 10, 14), rect(10, 0, 10, 14), rect(20, 0, 10, 14)]
-    var layout = GlyphArrangement(
-      spans: @[0 .. 2],
-      fonts: @[glyphFont],
-      textLayout: FigTextLayout(
+    var layout = initGlyphArrangement(
+      spans = @[0 .. 2],
+      fonts = @[glyphFont],
+      textLayout = FigTextLayout(
         lines: @[0 .. 2],
         sourceRunes: source,
         runes: source,
@@ -268,7 +268,8 @@ suite "fontutils":
     check owner[].positions.len == 0
     check owner[].selectionRects.len == 0
     check owner[].sourceRunes.sameUtf8Runes(owner[].runes)
-    check not owner[].sourceRunes.sameUtf8Runes(source)
+    # Immutable, atomically refcounted UTF-8 buffers are shared, not copied.
+    check owner[].sourceRunes.sameUtf8Runes(source)
 
     let view = owner.glyphArrangementView(1 .. 2)
     check view.isGlyphView()
@@ -299,10 +300,10 @@ suite "fontutils":
       font = GlyphFont(fontId: fontId, lineHeight: 12)
       positions = @[vec2(0, 0), vec2(8, 0), vec2(16, 0)]
       rects = @[rect(0, 0, 8, 12), rect(8, 0, 8, 12), rect(16, 0, 8, 12)]
-      modern = GlyphArrangement(
-        spans: @[0 .. 2],
-        fonts: @[font],
-        textLayout: FigTextLayout(
+      modern = initGlyphArrangement(
+        spans = @[0 .. 2],
+        fonts = @[font],
+        textLayout = FigTextLayout(
           sourceRunes: source,
           runes: display,
           arrangedGlyphs:
@@ -314,10 +315,10 @@ suite "fontutils":
     check not modernOwner[].sourceRunes.sameUtf8Runes(modernOwner[].runes)
 
     let legacyOwner = shareGlyphArrangement(
-      GlyphArrangement(
-        spans: @[0 .. 2],
-        fonts: @[font],
-        textLayout:
+      initGlyphArrangement(
+        spans = @[0 .. 2],
+        fonts = @[font],
+        textLayout =
           FigTextLayout(runes: display, positions: positions, selectionRects: rects),
       )
     )
@@ -625,7 +626,7 @@ suite "fontutils":
     check source.runeIndexAtOrAfterByte(6) == 4
 
     when not defined(useNativeDynlib):
-      let missing: Utf8Runes = nil
+      let missing = default(Utf8Runes)
       expect ValueError:
         discard missing.bytes
 
@@ -936,10 +937,10 @@ suite "fontutils":
       fontId = FontId(Hash(42))
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 14, descentAdj: 10)
       sourceRunes = @["a".runeAt(0), "b".runeAt(0), "c".runeAt(0), "d".runeAt(0)]
-      arrangement = GlyphArrangement(
-        spans: @[0 .. 3],
-        fonts: @[glyphFont],
-        textLayout: FigTextLayout(
+      arrangement = initGlyphArrangement(
+        spans = @[0 .. 3],
+        fonts = @[glyphFont],
+        textLayout = FigTextLayout(
           lines: @[0 .. 3],
           sourceRunes: sourceRunes,
           arrangedGlyphs: @[
@@ -972,10 +973,10 @@ suite "fontutils":
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 14, descentAdj: 10)
       sourceRunes =
         @["a".runeAt(0), "b".runeAt(0), "c".runeAt(0), "d".runeAt(0), "e".runeAt(0)]
-      arrangement = GlyphArrangement(
-        spans: @[0 .. 4],
-        fonts: @[glyphFont],
-        textLayout: FigTextLayout(
+      arrangement = initGlyphArrangement(
+        spans = @[0 .. 4],
+        fonts = @[glyphFont],
+        textLayout = FigTextLayout(
           lines: @[0 .. 4],
           sourceRunes: sourceRunes,
           arrangedGlyphs: @[
@@ -1006,10 +1007,10 @@ suite "fontutils":
       fontId = FontId(Hash(44))
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 14, descentAdj: 10)
       sourceRunes = @["a".runeAt(0), "b".runeAt(0), "c".runeAt(0), "d".runeAt(0)]
-      arrangement = GlyphArrangement(
-        spans: @[0 .. 0],
-        fonts: @[glyphFont],
-        textLayout: FigTextLayout(
+      arrangement = initGlyphArrangement(
+        spans = @[0 .. 0],
+        fonts = @[glyphFont],
+        textLayout = FigTextLayout(
           lines: @[0 .. 0],
           sourceRunes: sourceRunes,
           arrangedGlyphs: @[testGlyphRange(fontId, 0 .. 3, 20, rect(10, 2, 40, 10))],
@@ -1028,10 +1029,10 @@ suite "fontutils":
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 14, descentAdj: 10)
       sourceRunes =
         @["a".runeAt(0), "b".runeAt(0), "c".runeAt(0), "d".runeAt(0), "e".runeAt(0)]
-      arrangement = GlyphArrangement(
-        spans: @[0 .. 2],
-        fonts: @[glyphFont],
-        textLayout: FigTextLayout(
+      arrangement = initGlyphArrangement(
+        spans = @[0 .. 2],
+        fonts = @[glyphFont],
+        textLayout = FigTextLayout(
           lines: @[0 .. 2],
           sourceRunes: sourceRunes,
           arrangedGlyphs: @[
@@ -1053,10 +1054,10 @@ suite "fontutils":
       fontId = FontId(Hash(46))
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 14, descentAdj: 10)
       sourceRunes = @["a".runeAt(0), "b".runeAt(0), "c".runeAt(0), "d".runeAt(0)]
-      arrangement = GlyphArrangement(
-        spans: @[0 .. 3],
-        fonts: @[glyphFont],
-        textLayout: FigTextLayout(
+      arrangement = initGlyphArrangement(
+        spans = @[0 .. 3],
+        fonts = @[glyphFont],
+        textLayout = FigTextLayout(
           lines: @[0 .. 3],
           sourceRunes: sourceRunes,
           arrangedGlyphs: @[
@@ -1094,10 +1095,10 @@ suite "fontutils":
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 14, descentAdj: 10)
       sourceRunes =
         @["a".runeAt(0), "b".runeAt(0), "c".runeAt(0), "d".runeAt(0), "e".runeAt(0)]
-      arrangement = GlyphArrangement(
-        spans: @[0 .. 3],
-        fonts: @[glyphFont],
-        textLayout: FigTextLayout(
+      arrangement = initGlyphArrangement(
+        spans = @[0 .. 3],
+        fonts = @[glyphFont],
+        textLayout = FigTextLayout(
           lines: @[0 .. 3],
           sourceRunes: sourceRunes,
           arrangedGlyphs: @[
@@ -1879,11 +1880,11 @@ suite "fontutils":
       glyphFont = GlyphFont(fontId: fontId, lineHeight: 12, descentAdj: 3)
       firstFill = fill(rgba(220, 40, 40, 255))
       secondFill = fill(rgba(40, 90, 220, 255))
-      arrangement = GlyphArrangement(
-        spans: @[0 .. -1, 0 .. 0],
-        fonts: @[glyphFont, glyphFont],
-        spanColors: @[firstFill, secondFill],
-        textLayout: FigTextLayout(
+      arrangement = initGlyphArrangement(
+        spans = @[0 .. -1, 0 .. 0],
+        fonts = @[glyphFont, glyphFont],
+        spanColors = @[firstFill, secondFill],
+        textLayout = FigTextLayout(
           lines: @[0 .. 0],
           sourceRunes: @[rune],
           arrangedGlyphs: @[

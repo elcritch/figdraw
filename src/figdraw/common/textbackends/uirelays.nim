@@ -218,16 +218,16 @@ proc typesetWithSource(
     if glyph.rune.isLayoutControl:
       glyph.isWhitespace = true
 
-  result = GlyphArrangement(
-    contentHash: block:
+  result = initGlyphArrangement(
+    contentHash = block:
       var h = Hash(0)
       h = h !& getContentHash(box.wh, uiSpans, hAlign, vAlign, minContent, wrap)
       h = h !& hash(scale)
       !$h,
-    spans: spans,
-    fonts: glyphFonts,
-    spanColors: spanColors,
-    textLayout: FigTextLayout(
+    spans = spans,
+    fonts = glyphFonts,
+    spanColors = spanColors,
+    textLayout = FigTextLayout(
       lines: lines,
       sourceRunes: displayRunes,
       arrangedGlyphs: arranged,

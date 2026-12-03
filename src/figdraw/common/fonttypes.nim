@@ -2,6 +2,7 @@ import std/[hashes, isolation, unicode]
 import pkg/harfbuzzy/layout
 export layout
 import threading/smartptrs
+import thetos/box
 import uimaths
 import filltypes
 import ./textbackends/state
@@ -97,17 +98,21 @@ type
     rect*: Rect
 
 type
-  Utf8Runes* = ref object
+  Utf8RunesData = object
+    text: string
+    runeLength: uint32
+    runeByteOffsets: seq[uint32]
+
+  Utf8Runes* = object
     ## UTF-8 text with rune indexing backed by sparse byte checkpoints.
     ##
     ## Layout code keeps positions in runes, but storing a UTF-32-sized value
     ## for every source or display rune wastes substantial memory for ordinary
     ## document text. Checkpoints bound indexed reads without retaining a
-    ## decoded copy of the full string. The immutable buffer is reference
-    ## backed so a `GlyphArrangement` stays compact enough for a `Fig` node.
-    text: string
-    runeLength: uint32
-    runeByteOffsets: seq[uint32]
+    ## decoded copy of the full string. The immutable buffer lives in an
+    ## atomically refcounted `Box`, so copies share it and may cross threads.
+    ## A default value is empty and reports `isNil`.
+    data: Box[Utf8RunesData]
 
   ArrangementRunes = Utf8Runes
 
@@ -115,16 +120,24 @@ type
   FigTextLayout* = TextLayout[ArrangedGlyph, Utf8Runes, Vec2, Rect]
     ## Shared geometry and source storage specialized for FigDraw glyphs.
 
+  GlyphArrangementData* = object
+    ## Glyph and span storage shared between copies of a `GlyphArrangement`.
+    textLayout*: FigTextLayout
+    spans*: seq[Slice[int]] ## The (start, stop) of the spans in the text.
+    fonts*: seq[GlyphFont] ## The font for each span.
+    spanColors*: seq[Fill] ## The fill for each span.
+
   GlyphArrangement* = object
     ## Views retain immutable complete layouts; owners never retain their views.
-    textLayout*: FigTextLayout
+    ##
+    ## Glyph, rune and span storage is boxed: copying an arrangement costs a
+    ## refcount increment, and the field accessors copy the storage only when
+    ## a shared arrangement is written through a `var`.
+    storage: Box[GlyphArrangementData]
     shared*: ConstPtr[GlyphArrangement] ## Immutable owner for a glyph-range view.
     viewGlyphStart*: uint32 ## Inclusive glyph offset in `shared`.
     viewGlyphEnd*: uint32 ## Exclusive glyph offset in `shared`.
     contentHash*: Hash
-    spans*: seq[Slice[int]] ## The (start, stop) of the spans in the text.
-    fonts*: seq[GlyphFont] ## The font for each span.
-    spanColors*: seq[Fill] ## The fill for each span.
 
   TextCaretAffinity* = enum
     CaretLeading
@@ -143,14 +156,89 @@ type
     sskRunes
     sskBytes
 
+var
+  emptyUtf8RunesData {.threadvar.}: Utf8RunesData
+  emptyGlyphArrangementData {.threadvar.}: GlyphArrangementData
+
+func rdata(runes: Utf8Runes): lent Utf8RunesData {.inline.} =
+  if runes.data.isEmpty:
+    {.cast(gcsafe), cast(noSideEffect).}:
+      return emptyUtf8RunesData
+  {.cast(raises: []).}:
+    result = runes.data[]
+
+func glyphData*(arrangement: GlyphArrangement): lent GlyphArrangementData {.inline.} =
+  ## Borrows the shared glyph storage; an empty arrangement reads as empty.
+  if arrangement.storage.isEmpty:
+    {.cast(gcsafe), cast(noSideEffect).}:
+      return emptyGlyphArrangementData
+  {.cast(raises: []).}:
+    result = arrangement.storage[]
+
+func glyphData*(
+    arrangement: var GlyphArrangement
+): var GlyphArrangementData {.inline.} =
+  ## Copy-on-write access: unshares the storage before it can be modified.
+  arrangement.storage.mget()
+
+func sameGlyphStorage*(a, b: GlyphArrangement): bool {.inline.} =
+  ## True when both arrangements share one storage snapshot. O(1).
+  if a.storage.isEmpty or b.storage.isEmpty:
+    return a.storage.isEmpty and b.storage.isEmpty
+  unsafeAddr(a.glyphData()) == unsafeAddr(b.glyphData())
+
+proc initGlyphArrangement*(
+    textLayout: sink FigTextLayout = FigTextLayout(),
+    spans: sink seq[Slice[int]] = @[],
+    fonts: sink seq[GlyphFont] = @[],
+    spanColors: sink seq[Fill] = @[],
+    contentHash = Hash(0),
+): GlyphArrangement =
+  ## Builds a complete arrangement that owns its glyph storage.
+  GlyphArrangement(
+    storage: box(
+      GlyphArrangementData(
+        textLayout: textLayout, spans: spans, fonts: fonts, spanColors: spanColors
+      )
+    ),
+    contentHash: contentHash,
+  )
+
 include ./textlayoutfields
+
+template textLayout*(arrangement: GlyphArrangement): untyped =
+  arrangement.glyphData().textLayout
+
+template `textLayout=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.glyphData().textLayout = value
+
+template spans*(arrangement: GlyphArrangement): untyped =
+  ## The (start, stop) of the spans in the text.
+  arrangement.glyphData().spans
+
+template `spans=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.glyphData().spans = value
+
+template fonts*(arrangement: GlyphArrangement): untyped =
+  ## The font for each span.
+  arrangement.glyphData().fonts
+
+template `fonts=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.glyphData().fonts = value
+
+template spanColors*(arrangement: GlyphArrangement): untyped =
+  ## The fill for each span.
+  arrangement.glyphData().spanColors
+
+template `spanColors=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.glyphData().spanColors = value
 
 func utf8RuneWidth(text: string, byteOffset: int): int {.inline.} =
   if byteOffset < 0 or byteOffset >= text.len:
     return 0
   min(max(runeLenAt(text, byteOffset), 1), text.len - byteOffset)
 
-proc rebuildRuneIndex(runes: Utf8Runes) =
+proc rebuildRuneIndex(runes: var Utf8RunesData) =
   if uint64(runes.text.len) > uint64(high(uint32)):
     raise newException(ValueError, "UTF-8 rune storage exceeds 4 GiB")
   if isAsciiText(runes.text):
@@ -169,17 +257,21 @@ proc rebuildRuneIndex(runes: Utf8Runes) =
 
 proc initUtf8Runes*(text: sink string): Utf8Runes =
   ## Stores UTF-8 text while retaining efficient rune indexing.
-  new result
-  result.text = text
-  result.rebuildRuneIndex()
+  var data = Utf8RunesData(text: text)
+  data.rebuildRuneIndex()
+  Utf8Runes(data: box(move data))
 
 proc initUtf8Runes*(runes: openArray[Rune]): Utf8Runes =
   ## Converts decoded runes to compact UTF-8 storage.
-  new result
-  result.text = newStringOfCap(runes.len)
+  var data = Utf8RunesData(text: newStringOfCap(runes.len))
   for rune in runes:
-    result.text.add rune
-  result.rebuildRuneIndex()
+    data.text.add rune
+  data.rebuildRuneIndex()
+  Utf8Runes(data: box(move data))
+
+func isNil*(runes: Utf8Runes): bool {.inline.} =
+  ## True for default (empty) storage, which has no UTF-8 buffer.
+  runes.data.isEmpty
 
 proc utf8RunesFromText*(text: string): Utf8Runes =
   ## Creates UTF-8-backed storage without retaining the caller's string.
@@ -196,27 +288,27 @@ func len*(runes: Utf8Runes): int =
   if runes.isNil:
     0
   else:
-    int(runes.runeLength)
+    int(runes.rdata.runeLength)
 
 func isEmpty*(runes: Utf8Runes): bool =
   runes.len == 0
 
 func stringValue*(runes: Utf8Runes): string =
   ## Returns the UTF-8 representation.
-  if runes.isNil: "" else: runes.text
+  if runes.isNil: "" else: runes.rdata.text
 
 func bytes*(runes: Utf8Runes): lent string =
   ## Borrows the immutable UTF-8 bytes for the lifetime of `runes`.
   ## Raises ValueError for a nil source, which cannot supply a borrowed string.
   if runes.isNil:
     raise newException(ValueError, "cannot borrow bytes from nil Utf8Runes")
-  runes.text
+  runes.rdata.text
 
 func byteLength*(runes: Utf8Runes): int =
-  if runes.isNil: 0 else: runes.text.len
+  if runes.isNil: 0 else: runes.rdata.text.len
 
 func runeCheckpointCount*(runes: Utf8Runes): int =
-  if runes.isNil: 0 else: runes.runeByteOffsets.len
+  if runes.isNil: 0 else: runes.rdata.runeByteOffsets.len
 
 proc toRunes*(runes: Utf8Runes): seq[Rune] =
   ## Materializes decoded runes for APIs that specifically require a sequence.
@@ -227,16 +319,9 @@ converter toRuneSequence*(runes: Utf8Runes): seq[Rune] =
   runes.toRunes()
 
 proc copyUtf8Runes*(runes: Utf8Runes): Utf8Runes =
-  ## Returns an independent copy suitable for cross-thread ownership transfer.
-  if runes.isNil:
-    return
-  new result
-  result.text = newStringOfCap(runes.text.len)
-  result.text.add runes.text
-  result.runeLength = runes.runeLength
-  result.runeByteOffsets = newSeq[uint32](runes.runeByteOffsets.len)
-  for index, byteOffset in runes.runeByteOffsets:
-    result.runeByteOffsets[index] = byteOffset
+  ## Returns a value sharing the same immutable buffer. Sharing is safe across
+  ## threads because the buffer is atomically refcounted and never mutated.
+  runes
 
 proc byteOffsetForRune*(runes: Utf8Runes, index: int): int =
   if index < 0 or index > runes.len:
@@ -247,9 +332,9 @@ proc byteOffsetForRune*(runes: Utf8Runes, index: int): int =
   let checkpoint = index div Utf8RuneIndexStride
   var
     runeIndex = checkpoint * Utf8RuneIndexStride
-    byteOffset = int(runes.runeByteOffsets[checkpoint])
+    byteOffset = int(runes.rdata.runeByteOffsets[checkpoint])
   while runeIndex < index:
-    byteOffset += runes.text.utf8RuneWidth(byteOffset)
+    byteOffset += runes.rdata.text.utf8RuneWidth(byteOffset)
     inc runeIndex
   byteOffset
 
@@ -261,17 +346,17 @@ proc runeIndexAtOrBeforeByte*(runes: Utf8Runes, byteOffset: int): int =
     return byteOffset
   var
     lo = 0
-    hi = runes.runeByteOffsets.len
+    hi = runes.rdata.runeByteOffsets.len
   while lo + 1 < hi:
     let mid = (lo + hi) div 2
-    if int(runes.runeByteOffsets[mid]) <= byteOffset:
+    if int(runes.rdata.runeByteOffsets[mid]) <= byteOffset:
       lo = mid
     else:
       hi = mid
   result = lo * Utf8RuneIndexStride
-  var currentByte = int(runes.runeByteOffsets[lo])
+  var currentByte = int(runes.rdata.runeByteOffsets[lo])
   while currentByte < byteOffset and result < runes.len:
-    let nextByte = currentByte + runes.text.utf8RuneWidth(currentByte)
+    let nextByte = currentByte + runes.rdata.text.utf8RuneWidth(currentByte)
     if nextByte > byteOffset:
       break
     currentByte = nextByte
@@ -294,7 +379,7 @@ proc `[]`*(runes: Utf8Runes, index: int): Rune =
   if index < 0 or index >= runes.len:
     raise newException(IndexDefect, "UTF-8 rune index out of bounds")
   let byteOffset = runes.byteOffsetForRune(index)
-  runes.text.runeAt(byteOffset)
+  runes.rdata.text.runeAt(byteOffset)
 
 proc `[]`*(runes: Utf8Runes, slice: Slice[int]): Utf8Runes =
   let
@@ -309,18 +394,18 @@ proc `[]`*(runes: Utf8Runes, slice: Slice[int]): Utf8Runes =
     stopByte = runes.byteOffsetForRune(stop)
   if startByte == stopByte:
     return initUtf8Runes("")
-  initUtf8Runes(runes.text[startByte ..< stopByte])
+  initUtf8Runes(runes.rdata.text[startByte ..< stopByte])
 
 iterator items*(runes: Utf8Runes): Rune =
   ## Iterates decoded runes without materializing a `seq[Rune]`.
   if not runes.isNil:
-    for rune in runes.text.runes:
+    for rune in runes.rdata.text.runes:
       yield rune
 
 iterator pairs*(runes: Utf8Runes): tuple[index: int, value: Rune] =
   var index = 0
   if not runes.isNil:
-    for rune in runes.text.runes:
+    for rune in runes.rdata.text.runes:
       yield (index, rune)
       inc index
 
@@ -328,7 +413,7 @@ func `==`*(a, b: Utf8Runes): bool {.inline.} =
   if a.isNil or b.isNil:
     a.len == b.len
   else:
-    a.text == b.text
+    a.rdata.text == b.rdata.text
 
 func `==`*(a: Utf8Runes, b: openArray[Rune]): bool =
   if a.len != b.len:
@@ -346,7 +431,9 @@ func utf8RunesEqual*(a, b: Utf8Runes): bool =
 
 func sameUtf8Runes*(a, b: Utf8Runes): bool {.inline.} =
   ## Checks buffer identity; `==` compares UTF-8 contents instead.
-  system.`==`(a, b)
+  if a.isNil or b.isNil:
+    return a.isNil and b.isNil
+  unsafeAddr(a.rdata()) == unsafeAddr(b.rdata())
 
 func utf8RunesEqualRunes*(a: Utf8Runes, b: openArray[Rune]): bool =
   a == b
@@ -359,35 +446,18 @@ proc initArrangementRunes*(runes: openArray[Rune]): ArrangementRunes =
   ## Creates storage suitable for `GlyphArrangement` rune fields.
   initUtf8Runes(runes)
 
-proc copiedSequence[T](values: openArray[T]): seq[T] =
-  result = newSeqOfCap[T](values.len)
-  for value in values:
-    result.add value
-
 proc shareGlyphArrangement*(layout: sink GlyphArrangement): ConstPtr[GlyphArrangement] =
   ## Freeze one complete layout for read-only sharing across render threads.
-  ## The copy detaches any arrays or UTF-8 buffers also retained by the caller.
+  ## Glyph and UTF-8 storage is atomically refcounted and copy-on-write, so
+  ## the caller may keep using its own copy without affecting the frozen one.
   var owned = move layout
   if not owned.shared.isNil:
     raise newException(ValueError, "cannot freeze a glyph-range view")
-  owned.lines = copiedSequence(owned.lines)
-  owned.spans = copiedSequence(owned.spans)
-  owned.fonts = copiedSequence(owned.fonts)
-  owned.spanColors = copiedSequence(owned.spanColors)
-  owned.arrangedGlyphs = copiedSequence(owned.arrangedGlyphs)
-  if owned.arrangedGlyphs.len > 0:
+  if owned.arrangedGlyphs.len > 0 and
+      (owned.positions.len > 0 or owned.selectionRects.len > 0):
     # ArrangedGlyph already owns both geometry values. Frozen layouts use it.
     owned.positions = @[]
     owned.selectionRects = @[]
-  else:
-    owned.positions = copiedSequence(owned.positions)
-    owned.selectionRects = copiedSequence(owned.selectionRects)
-  let sameText = owned.sourceRunes.sameUtf8Runes(owned.runes)
-  owned.sourceRunes = owned.sourceRunes.copyUtf8Runes()
-  if sameText:
-    owned.runes = owned.sourceRunes
-  else:
-    owned.runes = owned.runes.copyUtf8Runes()
   newConstPtr(unsafeIsolate(move owned))
 
 func glyphCount*(arrangement: GlyphArrangement): int
