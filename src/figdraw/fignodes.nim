@@ -373,7 +373,7 @@ proc clear*(list: var RenderList) =
 func len*(list: RenderList): int =
   list.nodes.len
 
-proc addRoot*(list: var RenderList, root: Fig): FigIdx {.discardable.} =
+proc addRoot*(list: var RenderList, root: sink Fig): FigIdx {.discardable.} =
   ## Appends `root` to `list.nodes`, sets `root.parent = -1`, and adds the
   ## node index to `list.rootIds`.
   ##
@@ -383,9 +383,9 @@ proc addRoot*(list: var RenderList, root: Fig): FigIdx {.discardable.} =
   let newIdx = list.nodes.len
   assert newIdx <= high(int16).int
 
-  var rootNode = root
+  var rootNode = move root
   rootNode.parent = (-1).FigIdx
-  list.nodes.add rootNode
+  list.nodes.add move rootNode
   result = newIdx.FigIdx
   list.rootIds.add result
 
@@ -410,7 +410,7 @@ proc insertRoot*(
   list.recomputeChildCounts()
 
 proc addChild*(
-    list: var RenderList, parentIdx: FigIdx, child: Fig
+    list: var RenderList, parentIdx: FigIdx, child: sink Fig
 ): FigIdx {.discardable.} =
   ## Appends `child` to `list.nodes`, sets `child.parent` from `parentIdx`,
   ## and increments the parent's `childCount`.
@@ -428,9 +428,9 @@ proc addChild*(
     raise newException(ValueError, "RenderList parent childCount overflow")
   inc list.nodes[pidx].childCount
 
-  var childNode = child
+  var childNode = move child
   childNode.parent = parentIdx
-  list.nodes.add childNode
+  list.nodes.add move childNode
   result = newIdx.FigIdx
 
 proc insertChild*(
@@ -518,8 +518,8 @@ iterator pairs*(renders: Renders): (ZLevel, RenderList) =
   for level, list in renders.layers.pairs():
     yield (level, list)
 
-proc setLayer*(renders: Renders, lvl: ZLevel, list: RenderList) =
-  renders.layers[lvl] = list
+proc setLayer*(renders: Renders, lvl: ZLevel, list: sink RenderList) =
+  renders.layers[lvl] = move list
 
 proc clear*(renders: Renders) =
   renders.layers.clear()

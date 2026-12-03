@@ -199,6 +199,13 @@ proc validateRootIds(list: RenderList) =
     elif not list.validIdx(node.parent):
       invalidRenderList("RenderList node has an invalid parent index")
 
+proc childEntriesPtr(
+    table: var Table[int16, seq[RenderChild]], key: int16
+): ptr seq[RenderChild] {.inline.} =
+  ## Borrows a parent's edge list without copying it; nil when absent.
+  table.withValue(key, value):
+    result = value
+
 proc rebuildEntries(list: RenderList, entries: var RenderEntries) =
   entries.childEntries.clear()
   entries.rootEntries.setLen(0)
@@ -539,14 +546,14 @@ proc insertEntry(
       )
     else:
       fragments.layerEntries[attachment.zlevel].childEntries
-      .mgetOrPut(attachment.parent.entryKey(), @[])
-      .insert(entry, attachment.position)
+        .mgetOrPut(attachment.parent.entryKey(), @[])
+        .insert(entry, attachment.position)
   elif attachment.parent.int < 0:
     attachment.owner.entries.rootEntries.insert(entry, attachment.position)
   else:
     attachment.owner.entries.childEntries
-    .mgetOrPut(attachment.parent.entryKey(), @[])
-    .insert(entry, attachment.position)
+      .mgetOrPut(attachment.parent.entryKey(), @[])
+      .insert(entry, attachment.position)
 
 proc moveFragmentTo(
     fragments: RenderFragments,
@@ -742,16 +749,20 @@ iterator roots*(fragments: RenderFragments, lvl: ZLevel): RenderCursor =
 
 iterator children*(fragments: RenderFragments, parent: RenderCursor): RenderCursor =
   fragments.requireCursor(parent)
+  # Borrow the edge list instead of copying `RenderEntries` and its child seq
+  # on every visit. Mutating the tree while iterating is not supported.
+  var entries: ptr RenderEntries
   if parent.fragment.isNil:
-    let entries = fragments.layerEntries[parent.zlevel]
-    for entry in entries.childEntries.getOrDefault(parent.index.entryKey()):
-      for cursor in fragments.expandEntry(parent.zlevel, nil, entry):
-        yield cursor
+    entries = addr fragments.layerEntries[parent.zlevel]
   else:
     parent.fragment.list.ensureEntries(parent.fragment.entries)
-    let entries = parent.fragment.entries
-    for entry in entries.childEntries.getOrDefault(parent.index.entryKey()):
-      for cursor in fragments.expandEntry(parent.zlevel, parent.fragment, entry):
+    entries = addr parent.fragment.entries
+  let children = entries[].childEntries.childEntriesPtr(parent.index.entryKey())
+  if not children.isNil:
+    for idx in 0 ..< children[].len:
+      for cursor in fragments.expandEntry(
+        parent.zlevel, parent.fragment, children[][idx]
+      ):
         yield cursor
 
 proc fragmentRoots*(
@@ -1311,9 +1322,9 @@ proc appendMaterializedNode(
   node.childCount = 0
   var materialized: FigIdx
   if parent.int < 0:
-    materialized = list.addRoot(node)
+    materialized = list.addRoot(move node)
   else:
-    materialized = list.addChild(parent, node)
+    materialized = list.addChild(parent, move node)
 
   let key = index.entryKey()
   if key in entries[].childEntries:
