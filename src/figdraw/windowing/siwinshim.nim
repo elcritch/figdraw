@@ -437,7 +437,11 @@ proc refreshUiScale*(window: Window, autoScale: bool) =
 proc presentNow*(window: Window) =
   when defined(macosx):
     if window of WindowCocoaOpengl:
-      WindowCocoaOpengl(window).swapBuffers()
+      let glWindow = WindowCocoaOpengl(window)
+      if glWindow.openglPresentEnabled:
+        glWindow.swapBuffers()
+  else:
+    discard window
 
 when (UseMetalBackend or UseVulkanBackend) and defined(macosx):
   type MetalLayerHandle* = siwinmetal.SiwinMetalLayerHandle
@@ -540,6 +544,41 @@ type
 
 when defined(macosx):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
+
+proc presentsThroughMetalLayer(renderer: FigRenderer[SiwinRenderBackend]): bool =
+  ## Whether a CAMetalLayer, rather than the siwin window surface, shows frames.
+  when defined(macosx):
+    if renderer.ctx.isNil:
+      return false
+    case renderer.backendKind()
+    of rbMetal:
+      when UseMetalBackend:
+        return not renderer.backendState.metalLayer.layer.isNil
+    of rbVulkan:
+      when UseVulkanBackend:
+        return not renderer.backendState.vulkanMetalLayer.layer.isNil
+    of rbOpenGL, rbSoftware:
+      discard
+  else:
+    discard renderer
+
+proc syncWindowSurfacePresentation(
+    renderer: FigRenderer[SiwinRenderBackend], window: Window
+) =
+  ## Siwin flushes its OpenGL or software surface after each render. That
+  ## surface is hidden beneath an active CAMetalLayer, so skip the platform-thread
+  ## GL makeCurrent/flush (or bitmap present) until an OpenGL fallback needs it.
+  when defined(macosx):
+    if window.isNil:
+      return
+    let enabled = not renderer.presentsThroughMetalLayer()
+    if window of WindowCocoaOpengl:
+      WindowCocoaOpengl(window).setOpenglPresentEnabled(enabled)
+    elif window of WindowCocoaSoftwareRendering:
+      WindowCocoaSoftwareRendering(window).setSoftwarePresentEnabled(enabled)
+  else:
+    discard renderer
+    discard window
 
 proc syncResizeBackgroundColor(
     renderer: FigRenderer[SiwinRenderBackend], color: Color
@@ -975,6 +1014,7 @@ proc setupBackend*(renderer: FigRenderer, window: Window) =
         else:
           raise exc
   renderer.configureTransparentPresentation(window)
+  renderer.syncWindowSurfacePresentation(window)
   renderer.syncResizeBackgroundColor(if window.transparent: clearColor else: whiteColor)
 
 proc beginFrame*(renderer: FigRenderer[SiwinRenderBackend]) =
@@ -987,6 +1027,9 @@ proc beginFrame*(renderer: FigRenderer[SiwinRenderBackend]) =
         when NeedSiwinOpenGLContext:
           renderer.backendState.window.makeCurrent()
         discard renderer.applyRuntimeBackendOverride()
+  if not renderer.backendState.dedicatedRender:
+    # Re-enable siwin's surface flush if the renderer has fallen back to OpenGL.
+    renderer.syncWindowSurfacePresentation(renderer.backendState.window)
   when UseMetalBackend and defined(macosx):
     if not renderer.backendState.dedicatedRender and renderer.backendKind() == rbMetal:
       let window = renderer.backendState.window
@@ -1051,14 +1094,19 @@ proc renderFrameImpl[Input: RenderInput](
         allowOpenGlFallback = false,
       )
   else:
+    let fallbackAllowed = not renderer.backendState.dedicatedRender
+    let wasOpenGl = renderer.backendKind() == rbOpenGL
     figrender.renderFrame(
       renderer,
       nodes,
       frameSize,
       clearMain = clearMain,
       clearColor = clearColor,
-      allowOpenGlFallback = not renderer.backendState.dedicatedRender,
+      allowOpenGlFallback = fallbackAllowed,
     )
+    if fallbackAllowed and not wasOpenGl and renderer.backendKind() == rbOpenGL:
+      # The frame fell back to OpenGL; siwin must flush it after onRender.
+      renderer.syncWindowSurfacePresentation(renderer.backendState.window)
 
 proc renderFrame*(
     renderer: FigRenderer[SiwinRenderBackend],

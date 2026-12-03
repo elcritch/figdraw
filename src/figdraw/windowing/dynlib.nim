@@ -149,15 +149,6 @@ proc `icon=`*(window: Window, image: Image) {.inline.} =
   else:
     figdraw_native_abi.`icon=`(window, image.toPixelBuffer())
 
-template `vsync=`*(window: Window, value: bool) =
-  figdraw_native_abi.`vsync=`(window, value, false)
-
-template firstStep*(window: Window) =
-  figdraw_native_abi.firstStep(window, true)
-
-template configureUiScale*(window: Window): bool =
-  figdraw_native_abi.configureUiScale(window, "HDI")
-
 proc beginFrame*(renderer: FigRenderer[SiwinRenderBackend]) =
   renderer.window.refreshUiScale(renderer.autoScale)
   figdraw_native_abi.beginFrame(renderer.native)

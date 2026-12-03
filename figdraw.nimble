@@ -1,4 +1,4 @@
-version = "0.50.0"
+version = "0.50.2"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -54,8 +54,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Includes the Cocoa marked-text fix under review in siwin PR #63.
-  requires "siwin#aecbec9"
+  # Includes the Cocoa surface presentation controls from siwin PR #66.
+  requires "siwin#369ee09552d34834e307d906c1cbf8b299cb6983"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
@@ -63,7 +63,8 @@ feature "vulkan":
 feature "metal":
   requires "https://github.com/elcritch/metalx#head"
 feature "sharedlib":
-  requires "gh:elcritch/binny >= 0.5.22"
+  requires "nim >= 2.4.2"
+  requires "gh:elcritch/binny >= 0.14.1"
 
 when defined(feature.figdraw.sharedlib):
   import std/os

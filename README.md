@@ -1494,23 +1494,22 @@ These are implemented for OpenGL and Vulkan backends. Other backends ignore them
 
 ## Experimental Native Dynamic Library
 
-The native Nim dynamic-library feature is experimental and requires a recent
-Nim `devel` build. Stable Nim releases may not yet include the compiler support
-it relies on.
+Build the native library and its consumers with Nim 2.4.2, ARC, and
+`-d:useMalloc`. FigDraw's build task sets the producer flags, and the project
+configuration selects matching flags for `-d:useNativeDynlib` consumers.
+Binny reads metadata from this compiler, so use a Nim distribution that
+includes the compiler sources and the matching `nifler` and `nifmake` tools.
+If the tools are missing, build them from `dist/nimony/src` in the Nim
+distribution and place them alongside `nim`. The `sharedlib` feature requires
+Binny 0.14.1 or later.
 
-Install the Siwin and shared-library dependencies with Atlas:
+Install the dependencies with Atlas, stage the library and bindings in `bin/`,
+and run a Siwin example from the project root:
 
 ```sh
 atlas install --features:siwin,sharedlib
-```
-
-The core Siwin examples can run against the native dynamic library. Use the
-recent devel compiler to build and stage the library, NIF manifest, and
-generated ABI module, then compile an example with `-d:useNativeDynlib`:
-
-```sh
-../Nim/bin/nim build_dynlib
-../Nim/bin/nim c -r -d:useNativeDynlib examples/siwin_renderlist.nim
+nim build_dynlib
+nim c -r -d:useNativeDynlib examples/siwin_renderlist.nim
 ```
 
 Applications use the same primary import in static and dynamic-library builds:
@@ -1569,8 +1568,7 @@ fields. Metal, Vulkan, and OpenGL implementation types stay in the producer;
 clients do not import Cocoa/Metal or compile graphics-backend modules. The same
 `native_dynlib.json` selects these types on every platform. Build and distribute
 the generated ABI alongside its matching platform/backend library; opacity does
-not make one binary ABI portable across operating systems. These exports require
-Binny 0.5.12's `opaqueTypes` support and ARC/atomicARC (the FigDraw facade uses ARC).
+not make one binary ABI portable across operating systems.
 
 The facade retains a small lazy renderer owner so OpenGL setup happens after
 window creation. It preserves constructor/frame defaults and refreshes automatic
@@ -1611,9 +1609,7 @@ Interactive move/resize and window-menu methods accept `Option[Vec2]` directly;
 the facade also converts a plain `Vec2` to `some(position)`. Raw icon methods
 accept `PixelBuffer` or `nil`. The facade keeps `window.icon = image` through a
 borrowed-pixel conversion; keep the image alive when using `toPixelBuffer`
-separately. Native exports require Binny 0.5.12 or newer for opaque types,
-concrete generic exports, dependency aliases, source-qualified type imports,
-and `typeof(nil)` support.
+separately.
 
 The same switch is supported by `siwin_cell_grid.nim`,
 `siwin_image_renderlist.nim`, and `siwin_two_windows.nim`.
