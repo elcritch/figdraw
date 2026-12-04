@@ -290,9 +290,6 @@ converter nilToUtf8Runes*(x: typeof(nil)): Utf8Runes {.inline.} =
   ## `default(Utf8Runes)`.
   default(Utf8Runes)
 
-func `==`*(runes: Utf8Runes, x: typeof(nil)): bool {.inline.} =
-  runes.isNil
-
 proc utf8RunesFromText*(text: string): Utf8Runes =
   ## Creates UTF-8-backed storage without retaining the caller's string.
   var ownedText = newString(text.len)
