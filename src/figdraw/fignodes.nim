@@ -151,8 +151,30 @@ func len*(ops: DrawOps): int {.inline.} =
 func `[]`*(ops: DrawOps, index: int): lent DrawableOp {.inline.} =
   ops.opsSeq()[index]
 
-proc `[]`*(ops: var DrawOps, index: int): var DrawableOp {.inline.} =
-  ops.ops.mget()[index]
+func `[]`*(ops: DrawOps, index: BackwardsIndex): lent DrawableOp {.inline.} =
+  ops.opsSeq()[ops.len - int(index)]
+
+func `[]`*(ops: DrawOps, slice: HSlice[int, int]): seq[DrawableOp] =
+  ## Copies a range of operations, like slicing a `seq`.
+  # Through `toOpenArray`: `seq[slice]` would resolve back to this overload
+  # through `toDrawOpsConverter`.
+  @(ops.opsSeq().toOpenArray(slice.a, slice.b))
+
+func high*(ops: DrawOps): int {.inline.} =
+  ops.len - 1
+
+func low*(ops: DrawOps): int {.inline.} =
+  0
+
+func `@`*(ops: DrawOps): seq[DrawableOp] =
+  ## Copies the operations into a new `seq`.
+  ops.opsSeq()
+
+proc edit*(ops: var DrawOps): var seq[DrawableOp] {.inline.} =
+  ## Copy-on-write access for in-place changes, such as
+  ## `node.drawOps.edit()[0].box = box`. Copies the operations first when
+  ## other `Fig` values share them. Indexing and iteration never copy.
+  ops.ops.mget()
 
 proc `[]=`*(ops: var DrawOps, index: int, op: sink DrawableOp) {.inline.} =
   ops.ops.mget()[index] = op
@@ -164,9 +186,30 @@ proc add*(ops: var DrawOps, more: openArray[DrawableOp]) =
   if more.len > 0:
     ops.ops.mget().add more
 
+proc insert*(ops: var DrawOps, op: sink DrawableOp, index = 0) =
+  ops.ops.mget().insert(op, index)
+
+proc delete*(ops: var DrawOps, index: int) =
+  ## Removes the operation at `index`, keeping the order of the rest.
+  ops.ops.mget().delete(index)
+
+proc del*(ops: var DrawOps, index: int) =
+  ## Removes the operation at `index` in O(1) by moving the last one into it.
+  ops.ops.mget().del(index)
+
+proc setLen*(ops: var DrawOps, newLen: Natural) =
+  if newLen == 0:
+    ops.ops = default(Box[seq[DrawableOp]])
+  elif newLen != ops.len:
+    ops.ops.mget().setLen(newLen)
+
 iterator items*(ops: DrawOps): lent DrawableOp =
   for op in ops.opsSeq():
     yield op
+
+iterator pairs*(ops: DrawOps): (int, lent DrawableOp) =
+  for i, op in ops.opsSeq():
+    yield (i, op)
 
 iterator mitems*(ops: var DrawOps): var DrawableOp =
   if not ops.ops.isEmpty:
@@ -328,6 +371,13 @@ proc prepareDrawableStroke*(node: var Fig) =
   ## Raw drawables remain inset unless `centeredStroke` is enabled.
   if node.kind != nkDrawable:
     return
+  var needsBounds = false
+  for op in node.drawOps:
+    if op.centeredStroke and op.kind in {dkCircle, dkEllipse}:
+      needsBounds = true
+      break
+  if not needsBounds:
+    return # Leave shared operations shared.
   let halfWidth = max(0.0'f32, node.drawStroke.weight) * 0.5'f32
   for op in node.drawOps.mitems:
     if op.centeredStroke:

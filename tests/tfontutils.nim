@@ -222,8 +222,8 @@ suite "fontutils":
   test "arrangement fields use the shared layout storage":
     var arrangement = GlyphArrangement()
     arrangement.lines = @[0 .. 1]
-    arrangement.positions.add vec2(1, 2)
-    arrangement.textLayout.positions[0].x = 3
+    arrangement.edit().positions.add vec2(1, 2)
+    arrangement.edit().textLayout.positions[0].x = 3
     check arrangement.textLayout.lines == @[0 .. 1]
     check arrangement.positions[0] == vec2(3, 2)
 
@@ -239,8 +239,8 @@ suite "fontutils":
       textLayout = FigTextLayout(runes: initUtf8Runes("AA BB CC DD")),
     )
     check layout.calcMinMaxContent().maxSize.y == 80
-    swap(layout.spans[1], layout.spans[3])
-    swap(layout.fonts[1], layout.fonts[3])
+    swap(layout.edit().spans[1], layout.edit().spans[3])
+    swap(layout.edit().fonts[1], layout.edit().fonts[3])
     check layout.calcMinMaxContent().maxSize.y == 90
 
   test "frozen glyph views share source and geometry across line slices":
@@ -287,7 +287,7 @@ suite "fontutils":
       glyphBytes.add glyph.source.byteStart
     check glyphBytes == @[1, 5]
 
-    layout.arrangedGlyphs[1].pos.x = 999
+    layout.edit().arrangedGlyphs[1].pos.x = 999
     check view.arrangedGlyph(0).pos.x == 10
     expect ValueError:
       discard owner.glyphArrangementView(0 .. 3)

@@ -393,16 +393,16 @@ proc fitTextSpacing(layout: var GlyphArrangement, width, target: float32): float
     return width
   let step = (target - width) / gaps.float32
   var shift = 0.0'f32
-  for index, glyph in layout.arrangedGlyphs.mpairs:
+  for index, glyph in layout.edit().arrangedGlyphs.mpairs:
     if index > 0 and glyph.cluster != layout.arrangedGlyphs[index - 1].cluster:
       shift += step
     glyph.pos.x += shift
     glyph.rect.x += shift
-    layout.positions[index].x += shift
-    layout.selectionRects[index].x += shift
-  layout.maxSize.x = target
-  layout.minSize.x = target
-  layout.bounding.w = max(0.0'f32, layout.bounding.w + target - width)
+    layout.edit().positions[index].x += shift
+    layout.edit().selectionRects[index].x += shift
+  layout.edit().maxSize.x = target
+  layout.edit().minSize.x = target
+  layout.edit().bounding.w = max(0.0'f32, layout.bounding.w + target - width)
   layout.contentHash = !$(layout.contentHash !& hash(target))
   target
 

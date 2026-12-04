@@ -30,7 +30,7 @@ suite "Drawable primitive nodes":
   test "refresh bounds after changing stroke or geometry":
     var node = figEllipse(rect(3, 4, 20, 10), fill(rgba(0, 0, 0, 0)))
     node.drawStroke.weight = 6
-    node.drawOps[0].ellipseRadii = vec2(8, 3)
+    node.drawOps.edit()[0].ellipseRadii = vec2(8, 3)
     node.prepareDrawableStroke()
     check node.drawOps[0].strokeBounds == rect(-1, -1, 22, 12)
 

@@ -187,10 +187,10 @@ func glyphData*(arrangement: GlyphArrangement): lent GlyphArrangementData {.inli
   {.cast(raises: []).}:
     result = arrangement.storage[]
 
-proc glyphData*(
-    arrangement: var GlyphArrangement
-): var GlyphArrangementData {.inline.} =
-  ## Copy-on-write access: unshares the storage before it can be modified.
+proc edit*(arrangement: var GlyphArrangement): var GlyphArrangementData {.inline.} =
+  ## Copy-on-write access for in-place changes, such as
+  ## `arrangement.edit().spans.add span`. Copies the storage first when other
+  ## arrangements share it. Field getters never copy; they are read-only.
   arrangement.storage.mget()
 
 func sameGlyphStorage*(a, b: GlyphArrangement): bool {.inline.} =
@@ -222,28 +222,28 @@ template textLayout*(arrangement: GlyphArrangement): untyped =
   arrangement.glyphData().textLayout
 
 template `textLayout=`*(arrangement: var GlyphArrangement, value: untyped) =
-  arrangement.glyphData().textLayout = value
+  arrangement.edit().textLayout = value
 
 template spans*(arrangement: GlyphArrangement): untyped =
   ## The (start, stop) of the spans in the text.
   arrangement.glyphData().spans
 
 template `spans=`*(arrangement: var GlyphArrangement, value: untyped) =
-  arrangement.glyphData().spans = value
+  arrangement.edit().spans = value
 
 template fonts*(arrangement: GlyphArrangement): untyped =
   ## The font for each span.
   arrangement.glyphData().fonts
 
 template `fonts=`*(arrangement: var GlyphArrangement, value: untyped) =
-  arrangement.glyphData().fonts = value
+  arrangement.edit().fonts = value
 
 template spanColors*(arrangement: GlyphArrangement): untyped =
   ## The fill for each span.
   arrangement.glyphData().spanColors
 
 template `spanColors=`*(arrangement: var GlyphArrangement, value: untyped) =
-  arrangement.glyphData().spanColors = value
+  arrangement.edit().spanColors = value
 
 func utf8RuneWidth(text: string, byteOffset: int): int {.inline.} =
   if byteOffset < 0 or byteOffset >= text.len:
@@ -284,6 +284,14 @@ proc initUtf8Runes*(runes: openArray[Rune]): Utf8Runes =
 func isNil*(runes: Utf8Runes): bool {.inline.} =
   ## True for default (empty) storage, which has no UTF-8 buffer.
   runes.data.isEmpty
+
+converter nilToUtf8Runes*(x: typeof(nil)): Utf8Runes {.inline.} =
+  ## Keeps `nil` source compatible from when `Utf8Runes` was a `ref`: it means
+  ## `default(Utf8Runes)`.
+  default(Utf8Runes)
+
+func `==`*(runes: Utf8Runes, x: typeof(nil)): bool {.inline.} =
+  runes.isNil
 
 proc utf8RunesFromText*(text: string): Utf8Runes =
   ## Creates UTF-8-backed storage without retaining the caller's string.
@@ -498,10 +506,10 @@ proc glyphArrangementView*(
     let first = max(span.a, glyphRange.a)
     let last = min(span.b, glyphRange.b)
     if first <= last:
-      result.spans.add first - glyphRange.a .. last - glyphRange.a
-      result.fonts.add owner[].fonts[spanIndex]
+      result.edit().spans.add first - glyphRange.a .. last - glyphRange.a
+      result.edit().fonts.add owner[].fonts[spanIndex]
       if spanIndex < owner[].spanColors.len:
-        result.spanColors.add owner[].spanColors[spanIndex]
+        result.edit().spanColors.add owner[].spanColors[spanIndex]
 
 proc selectedTextBackend*(): TextBackendKind =
   ## Backend selected for new layouts on the calling thread.

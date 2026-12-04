@@ -1289,14 +1289,23 @@ a complete Arabic, Hebrew, Devanagari, fallback, and ligature demo.
 ### Constructing glyph arrangements
 
 `GlyphArrangement.textLayout` stores the geometry and source text in a shared
-HarfBuzzy layout type. Existing access such as `arrangement.lines` and
-`arrangement.positions` still works. For manually constructed layouts, put
-geometry and source fields in `FigTextLayout`:
+HarfBuzzy layout type. Copies of an arrangement share that storage. Read it
+with `arrangement.lines`, `arrangement.positions` and the other field getters,
+which never copy. For manually constructed layouts, put geometry and source
+fields in `FigTextLayout`:
 
 ```nim
-let arrangement = GlyphArrangement(
-  textLayout: FigTextLayout(lines: @[0 .. 0], positions: @[vec2(0, 0)])
+var arrangement = initGlyphArrangement(
+  textLayout = FigTextLayout(lines: @[0 .. 0], positions: @[vec2(0, 0)])
 )
+```
+
+Getters are read-only. Change the storage in place with `edit()`, which copies
+it first only when another arrangement shares it:
+
+```nim
+arrangement.edit().positions[0].x += 2
+arrangement.lines = @[0 .. 0] # setters work too
 ```
 
 Rebuild the generated bindings and native library together when upgrading

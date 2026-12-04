@@ -54,17 +54,17 @@ proc layoutStyledParagraphs(
     )
   let lines =
     result.breakParagraphLines(paragraphs, [], box.w, wrap, pixieHyphenResolver())
-  result.reflowParagraphLines(lines, paragraphs, box.w, wrap)
+  result.edit().reflowParagraphLines(lines, paragraphs, box.w, wrap)
   var alignmentBox = box
   if minContent:
     alignmentBox.h = max(alignmentBox.h, result.calcMinMaxContent().bounding.h)
-  result.alignParagraphLines(lines, paragraphs, alignmentBox, hAlign, vAlign)
+  result.edit().alignParagraphLines(lines, paragraphs, alignmentBox, hAlign, vAlign)
   let content = result.calcMinMaxContent()
   result.minSize = content.minSize
   result.maxSize = content.maxSize
   result.bounding = content.bounding
   if minContent:
-    result.minSize.y = max(result.minSize.y, result.bounding.h)
+    result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
 
 proc typesetWithSource(
     box: Rect,
@@ -210,9 +210,9 @@ proc typesetWithSource(
         maxSize = result.maxSize,
         bounding = result.bounding
 
-      result.minSize.y = result.bounding.h
+      result.edit().minSize.y = result.bounding.h
     else:
-      result.minSize.y = max(result.minSize.y, result.bounding.h)
+      result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
 
   if rasterize:
     result.generateGlyphImages()

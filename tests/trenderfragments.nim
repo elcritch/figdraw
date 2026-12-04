@@ -644,6 +644,28 @@ suite "RenderFragments APIs":
     check fragments[cursor].childCount == 1
     check fragments.childIds(cursor) == @[20]
 
+  test "children tolerates edge-table growth in the loop body":
+    let fragments = newRenderFragments()
+    let root = fragments.addRoot(0.ZLevel, testFig(1))
+    var expected: seq[int]
+    for id in 100 ..< 164:
+      discard fragments.addChild(0.ZLevel, root, testFig(id))
+      expected.add id
+
+    var visited: seq[int]
+    var level = 1
+    for child in fragments.children(fragments.nodeCursor(0.ZLevel, root)):
+      visited.add fragments[child].nodeId()
+      # Each attach adds a new parent key to the edge table, and each new
+      # level adds a layer entry; both can rehash the tables being iterated.
+      var contents = RenderList()
+      discard contents.addRoot(testFig(1000 + visited.len))
+      discard fragments.attachChildFragment(child, 0, move contents)
+      discard fragments.rootCursors(level.ZLevel)
+      inc level
+
+    check visited == expected
+
   test "materializes nested fragments in logical order":
     let fragments = newRenderFragments()
     let root = fragments.addRoot(0.ZLevel, testFig(10))

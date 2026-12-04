@@ -6,10 +6,17 @@
   keeps its glyph, line and span storage in a thetos `Box`, `Utf8Runes` is an
   immutable boxed buffer instead of a `ref`, and `drawOps` is a boxed
   `DrawOps`. Copying a text or drawable `Fig` now costs atomic refcount
-  increments; writing through a `var` copies the storage only when it is
-  shared. Build arrangements with `initGlyphArrangement(...)` instead of a
-  `GlyphArrangement(textLayout: ..., spans: ...)` literal, and use
-  `default(Utf8Runes)` instead of `nil`. Requires Nim 2.2.12 and thetos.
+  increments, so a plain copy is enough to hand render data to another thread.
+  Build arrangements with `initGlyphArrangement(...)` instead of a
+  `GlyphArrangement(textLayout: ..., spans: ...)` literal. `nil` still works
+  for an empty `Utf8Runes`, and `DrawOps` keeps the common `seq` operations.
+  Requires Nim 2.2.12 and thetos.
+- Breaking: arrangement field getters (`arrangement.spans`, `.positions`, ...)
+  and `drawOps[i]` are read-only, so reading never copies shared storage.
+  Change storage in place with `edit()`, which copies it first only when it is
+  shared: `arrangement.edit().spans.add span`,
+  `node.drawOps.edit()[0].box = box`. Setters such as `arrangement.lines = ...`
+  and `drawOps.add`/`[]=` are unchanged.
 - Traverse `RenderFragments` children without copying edge tables, and move
   nodes instead of copying them in `materialize` and `Renders.setLayer`.
 - Find a fragment's attachment through a non-owning parent link, so

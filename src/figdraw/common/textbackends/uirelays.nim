@@ -242,7 +242,7 @@ proc typesetWithSource(
   result.maxSize = content.maxSize
   result.bounding = content.bounding
   if minContent:
-    result.minSize.y = max(result.minSize.y, result.bounding.h)
+    result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
 
   if rasterize:
     result.generateGlyphImages()

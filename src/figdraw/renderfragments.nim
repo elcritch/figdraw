@@ -202,13 +202,6 @@ proc validateRootIds(list: RenderList) =
     elif not list.validIdx(node.parent):
       invalidRenderList("RenderList node has an invalid parent index")
 
-proc childEntriesPtr(
-    table: var Table[int16, seq[RenderChild]], key: int16
-): ptr seq[RenderChild] {.inline.} =
-  ## Borrows a parent's edge list without copying it; nil when absent.
-  table.withValue(key, value):
-    result = value
-
 proc rebuildEntries(list: RenderList, entries: var RenderEntries) =
   entries.childEntries.clear()
   entries.rootEntries.setLen(0)
@@ -748,23 +741,39 @@ iterator roots*(fragments: RenderFragments, lvl: ZLevel): RenderCursor =
     for cursor in fragments.expandEntry(lvl, nil, entry):
       yield cursor
 
-iterator children*(fragments: RenderFragments, parent: RenderCursor): RenderCursor =
-  fragments.requireCursor(parent)
-  # Borrow the edge list instead of copying `RenderEntries` and its child seq
-  # on every visit. Mutating the tree while iterating is not supported.
-  var entries: ptr RenderEntries
+proc childEntryAt(
+    fragments: RenderFragments, parent: RenderCursor, idx: int, child: var RenderChild
+): bool =
+  ## Reads one edge of `parent` without holding pointers into the edge tables.
   if parent.fragment.isNil:
-    entries = addr fragments.layerEntries[parent.zlevel]
+    if parent.zlevel notin fragments.layerEntries:
+      return false
+    fragments.layerEntries[parent.zlevel].childEntries.withValue(
+      parent.index.entryKey(), children
+    ):
+      if idx < children[].len:
+        child = children[][idx]
+        return true
   else:
     parent.fragment.list.ensureEntries(parent.fragment.entries)
-    entries = addr parent.fragment.entries
-  let children = entries[].childEntries.childEntriesPtr(parent.index.entryKey())
-  if not children.isNil:
-    for idx in 0 ..< children[].len:
-      for cursor in fragments.expandEntry(
-        parent.zlevel, parent.fragment, children[][idx]
-      ):
-        yield cursor
+    parent.fragment.entries.childEntries.withValue(parent.index.entryKey(), children):
+      if idx < children[].len:
+        child = children[][idx]
+        return true
+  false
+
+iterator children*(fragments: RenderFragments, parent: RenderCursor): RenderCursor =
+  fragments.requireCursor(parent)
+  # Look the edge up again for each child instead of copying the edge list or
+  # borrowing it across `yield`: the loop body may insert into the edge tables,
+  # which can rehash them. Edges changed during the loop may be skipped or seen.
+  var
+    idx = 0
+    child: RenderChild
+  while fragments.childEntryAt(parent, idx, child):
+    for cursor in fragments.expandEntry(parent.zlevel, parent.fragment, child):
+      yield cursor
+    inc idx
 
 proc fragmentRoots*(
     fragments: RenderFragments, handle: RenderFragmentHandle

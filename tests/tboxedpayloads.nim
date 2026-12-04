@@ -26,8 +26,8 @@ suite "boxed Fig payloads":
   test "writing through a copy leaves the original unchanged":
     let node = Fig(kind: nkText, textLayout: labelArrangement())
     var edited = node
-    edited.textLayout.positions[1].x = 99
-    edited.textLayout.spans.add 3 .. 3
+    edited.textLayout.edit().positions[1].x = 99
+    edited.textLayout.edit().spans.add 3 .. 3
     check not edited.textLayout.sameGlyphStorage(node.textLayout)
     check node.textLayout.positions[1].x == 8
     check node.textLayout.spans == @[0 .. 2]
@@ -49,7 +49,7 @@ suite "boxed Fig payloads":
     check empty.runes.isNil
     check empty.runes.len == 0
     var filled = empty
-    filled.spans.add 0 .. 0
+    filled.edit().spans.add 0 .. 0
     check filled.spans.len == 1
     check empty.spans.len == 0
 
@@ -58,7 +58,7 @@ suite "boxed Fig payloads":
     var edited = node
     check edited.drawOps.sameDrawOps(node.drawOps)
     edited.drawOps.add drawableLine(vec2(0, 0), vec2(0, 4))
-    edited.drawOps[0].b = vec2(8, 0)
+    edited.drawOps.edit()[0].b = vec2(8, 0)
     check node.drawOps.len == 1
     check node.drawOps[0].b == vec2(4, 0)
     check edited.drawOps.len == 2
@@ -72,3 +72,61 @@ suite "boxed Fig payloads":
       check false
     ops.add drawableLine(vec2(0, 0), vec2(1, 1))
     check ops.len == 1
+
+  test "reading through a var never unshares":
+    let node = Fig(kind: nkText, textLayout: labelArrangement())
+    var reader = node
+    check reader.textLayout.positions[1].x == 8
+    check reader.textLayout.spans.len == 1
+    check reader.textLayout.lines == @[0 .. 2]
+    check reader.textLayout.sameGlyphStorage(node.textLayout)
+
+    let drawable =
+      Fig(kind: nkDrawable, drawOps: @[drawableLine(vec2(0, 0), vec2(4, 0))])
+    var opsReader = drawable
+    check opsReader.drawOps[0].b == vec2(4, 0)
+    check opsReader.drawOps[^1].b == vec2(4, 0)
+    for i, op in opsReader.drawOps:
+      check i == 0
+    check opsReader.drawOps.sameDrawOps(drawable.drawOps)
+
+  test "prepareDrawableStroke leaves ops without centered strokes shared":
+    let drawable =
+      Fig(kind: nkDrawable, drawOps: @[drawableLine(vec2(0, 0), vec2(4, 0))])
+    var prepared = drawable
+    prepared.prepareDrawableStroke()
+    check prepared.drawOps.sameDrawOps(drawable.drawOps)
+
+  test "drawable ops keep seq operations":
+    var ops = toDrawOps(
+      @[
+        drawableLine(vec2(0, 0), vec2(1, 0)),
+        drawableLine(vec2(0, 0), vec2(2, 0)),
+        drawableLine(vec2(0, 0), vec2(3, 0)),
+      ]
+    )
+    check ops.low == 0
+    check ops.high == 2
+    check ops[1 .. 2].len == 2
+    check (@ops).len == 3
+    ops.insert(drawableLine(vec2(0, 0), vec2(9, 0)), 1)
+    check ops[1].b == vec2(9, 0)
+    ops.delete(1)
+    check ops[1].b == vec2(2, 0)
+    ops.del(0)
+    check ops.len == 2
+    check ops[0].b == vec2(3, 0)
+    ops.setLen(1)
+    check ops.len == 1
+    ops.setLen(0)
+    check ops.len == 0
+
+  test "nil still names empty runes":
+    let missing: Utf8Runes = nil
+    check missing.isNil
+    check missing == nil
+    var runes = initUtf8Runes("ab")
+    check runes != nil
+    runes = nil
+    check runes.isNil
+    check FigTextLayout(sourceRunes: nil).sourceRunes.isNil
