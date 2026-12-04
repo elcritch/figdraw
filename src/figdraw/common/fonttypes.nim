@@ -156,16 +156,19 @@ type
     sskRunes
     sskBytes
 
-var
-  emptyUtf8RunesData {.threadvar.}: Utf8RunesData
-  emptyGlyphArrangementData {.threadvar.}: GlyphArrangementData
+let
+  # Plain globals, not threadvars: they are never written, and reading a
+  # threadvar costs a thread-local lookup on every empty read.
+  emptyUtf8RunesData = Utf8RunesData()
+  emptyGlyphArrangementData = GlyphArrangementData()
 
 func rdata(runes: Utf8Runes): lent Utf8RunesData {.inline.} =
+  # `unsafeGet` after the empty check: `[]` can raise, which makes every
+  # caller fetch the thread-local error flag under `--exceptions:goto`.
   if runes.data.isEmpty:
     {.cast(gcsafe), cast(noSideEffect).}:
       return emptyUtf8RunesData
-  {.cast(raises: []).}:
-    result = runes.data[]
+  runes.data.unsafeGet()
 
 template utf8(runes: Utf8Runes): string =
   ## The UTF-8 bytes; empty for a default value.
@@ -184,8 +187,7 @@ func glyphData*(arrangement: GlyphArrangement): lent GlyphArrangementData {.inli
   if arrangement.storage.isEmpty:
     {.cast(gcsafe), cast(noSideEffect).}:
       return emptyGlyphArrangementData
-  {.cast(raises: []).}:
-    result = arrangement.storage[]
+  arrangement.storage.unsafeGet()
 
 proc edit*(arrangement: var GlyphArrangement): var GlyphArrangementData {.inline.} =
   ## Copy-on-write access for in-place changes, such as
@@ -296,27 +298,25 @@ converter toUtf8Runes*(runes: seq[Rune]): Utf8Runes =
   ## Allows existing `GlyphArrangement` literals to keep accepting rune sequences.
   initUtf8Runes(runes)
 
-func len*(runes: Utf8Runes): int =
+func len*(runes: Utf8Runes): int {.inline.} =
   runes.runeCount
 
-func isEmpty*(runes: Utf8Runes): bool =
+func isEmpty*(runes: Utf8Runes): bool {.inline.} =
   runes.len == 0
 
 func stringValue*(runes: Utf8Runes): string =
   ## Returns the UTF-8 representation.
   runes.utf8
 
-func bytes*(runes: Utf8Runes): lent string =
-  ## Borrows the immutable UTF-8 bytes for the lifetime of `runes`.
-  ## Raises ValueError for a nil source, which cannot supply a borrowed string.
-  if runes.isNil:
-    raise newException(ValueError, "cannot borrow bytes from nil Utf8Runes")
+func bytes*(runes: Utf8Runes): lent string {.inline.} =
+  ## Borrows the immutable UTF-8 bytes for the lifetime of `runes`; empty for
+  ## a default value.
   runes.utf8
 
-func byteLength*(runes: Utf8Runes): int =
+func byteLength*(runes: Utf8Runes): int {.inline.} =
   runes.utf8.len
 
-func runeCheckpointCount*(runes: Utf8Runes): int =
+func runeCheckpointCount*(runes: Utf8Runes): int {.inline.} =
   runes.checkpoints.len
 
 proc toRunes*(runes: Utf8Runes): seq[Rune] =

@@ -11,7 +11,7 @@
   `GlyphArrangement(textLayout: ..., spans: ...)` literal, and use
   `default(Utf8Runes)` instead of `nil`. `DrawOps` keeps the common `seq`
   operations.
-  Requires Nim 2.2.12 and thetos.
+  Requires Nim 2.2.12 and thetos 0.15.0.
 - Breaking: arrangement field getters (`arrangement.spans`, `.positions`, ...)
   and `drawOps[i]` are read-only, so reading never copies shared storage.
   Change storage in place with `edit()`, which copies it first only when it is
@@ -21,6 +21,11 @@
 - HarfBuzz layout shapes straight into the arrangement's storage, with one
   copy-on-write check per shaped group instead of several per glyph, and
   reserves the glyph arrays from the rune count instead of regrowing them.
+- Read boxed payloads with thetos's non-raising `Box.unsafeGet` after the
+  empty check. Under `--exceptions:goto`, a raising read made every caller
+  load the thread-local error flag, and text layout runs these readers once
+  per glyph. `Utf8Runes.bytes` now returns an empty string for a default
+  value instead of raising `ValueError`. Requires thetos 0.15.0.
 - Add `examples/siwin_shared_payloads.nim`, a live demo that edits shared text
   and drawable payloads every frame while a worker thread checks the snapshots.
 - Traverse `RenderFragments` children without copying edge tables, and move

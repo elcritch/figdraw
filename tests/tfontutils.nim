@@ -627,8 +627,7 @@ suite "fontutils":
 
     when not defined(useNativeDynlib):
       let missing = default(Utf8Runes)
-      expect ValueError:
-        discard missing.bytes
+      check missing.bytes.len == 0
 
     expect ValueError:
       discard typesetSourceSpans(
