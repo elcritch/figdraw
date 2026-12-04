@@ -179,7 +179,6 @@
     {"source": "../common/fonttypes.nim", "name": "sameGlyphStorage"},
     {"source": "../common/fonttypes.nim", "name": "isNil"},
     {"source": "../common/fonttypes.nim", "name": "edit"},
-    {"source": "../common/fonttypes.nim", "name": "nilToUtf8Runes"},
     {"source": "../common/fontutils.nim", "name": "placeStyledGlyphs"},
     {"source": "../common/fontutils.nim", "name": "typesetStyled"},
     {"source": "../common/fontutils.nim", "name": "typesetStyledForMeasurement"},

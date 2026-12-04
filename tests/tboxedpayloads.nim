@@ -120,12 +120,3 @@ suite "boxed Fig payloads":
     check ops.len == 1
     ops.setLen(0)
     check ops.len == 0
-
-  test "nil still names empty runes":
-    let missing: Utf8Runes = nil
-    check missing.isNil
-    var runes = initUtf8Runes("ab")
-    check not runes.isNil
-    runes = nil
-    check runes.isNil
-    check FigTextLayout(sourceRunes: nil).sourceRunes.isNil

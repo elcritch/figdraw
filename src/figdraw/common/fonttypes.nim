@@ -285,11 +285,6 @@ func isNil*(runes: Utf8Runes): bool {.inline.} =
   ## True for default (empty) storage, which has no UTF-8 buffer.
   runes.data.isEmpty
 
-converter nilToUtf8Runes*(x: typeof(nil)): Utf8Runes {.inline.} =
-  ## Keeps `nil` source compatible from when `Utf8Runes` was a `ref`: it means
-  ## `default(Utf8Runes)`.
-  default(Utf8Runes)
-
 proc utf8RunesFromText*(text: string): Utf8Runes =
   ## Creates UTF-8-backed storage without retaining the caller's string.
   var ownedText = newString(text.len)
