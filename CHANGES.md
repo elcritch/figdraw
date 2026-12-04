@@ -8,8 +8,9 @@
   `DrawOps`. Copying a text or drawable `Fig` now costs atomic refcount
   increments, so a plain copy is enough to hand render data to another thread.
   Build arrangements with `initGlyphArrangement(...)` instead of a
-  `GlyphArrangement(textLayout: ..., spans: ...)` literal. `nil` still works
-  for an empty `Utf8Runes`, and `DrawOps` keeps the common `seq` operations.
+  `GlyphArrangement(textLayout: ..., spans: ...)` literal, and use
+  `default(Utf8Runes)` instead of `nil`. `DrawOps` keeps the common `seq`
+  operations.
   Requires Nim 2.2.12 and thetos.
 - Breaking: arrangement field getters (`arrangement.spans`, `.positions`, ...)
   and `drawOps[i]` are read-only, so reading never copies shared storage.
@@ -17,6 +18,8 @@
   shared: `arrangement.edit().spans.add span`,
   `node.drawOps.edit()[0].box = box`. Setters such as `arrangement.lines = ...`
   and `drawOps.add`/`[]=` are unchanged.
+- Add `examples/siwin_shared_payloads.nim`, a live demo that edits shared text
+  and drawable payloads every frame while a worker thread checks the snapshots.
 - Traverse `RenderFragments` children without copying edge tables, and move
   nodes instead of copying them in `materialize` and `Renders.setLayer`.
 - Find a fragment's attachment through a non-owning parent link, so
