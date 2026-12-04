@@ -126,7 +126,7 @@ proc `==`*(a, b: FigIdx): bool {.borrow.}
 
 var emptyDrawOps {.threadvar.}: seq[DrawableOp]
 
-func toDrawOps*(ops: sink seq[DrawableOp]): DrawOps =
+proc toDrawOps*(ops: sink seq[DrawableOp]): DrawOps =
   if ops.len > 0:
     result.ops = box(ops)
 
@@ -151,16 +151,16 @@ func len*(ops: DrawOps): int {.inline.} =
 func `[]`*(ops: DrawOps, index: int): lent DrawableOp {.inline.} =
   ops.opsSeq()[index]
 
-func `[]`*(ops: var DrawOps, index: int): var DrawableOp {.inline.} =
+proc `[]`*(ops: var DrawOps, index: int): var DrawableOp {.inline.} =
   ops.ops.mget()[index]
 
-func `[]=`*(ops: var DrawOps, index: int, op: sink DrawableOp) {.inline.} =
+proc `[]=`*(ops: var DrawOps, index: int, op: sink DrawableOp) {.inline.} =
   ops.ops.mget()[index] = op
 
-func add*(ops: var DrawOps, op: sink DrawableOp) =
+proc add*(ops: var DrawOps, op: sink DrawableOp) =
   ops.ops.mget().add op
 
-func add*(ops: var DrawOps, more: openArray[DrawableOp]) =
+proc add*(ops: var DrawOps, more: openArray[DrawableOp]) =
   if more.len > 0:
     ops.ops.mget().add more
 

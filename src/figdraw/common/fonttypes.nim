@@ -167,6 +167,18 @@ func rdata(runes: Utf8Runes): lent Utf8RunesData {.inline.} =
   {.cast(raises: []).}:
     result = runes.data[]
 
+template utf8(runes: Utf8Runes): string =
+  ## The UTF-8 bytes; empty for a default value.
+  runes.rdata.text
+
+template checkpoints(runes: Utf8Runes): seq[uint32] =
+  ## Byte offsets of every rune checkpoint; empty for a default value.
+  runes.rdata.runeByteOffsets
+
+template runeCount(runes: Utf8Runes): int =
+  ## Number of runes; zero for a default value.
+  int(runes.rdata.runeLength)
+
 func glyphData*(arrangement: GlyphArrangement): lent GlyphArrangementData {.inline.} =
   ## Borrows the shared glyph storage; an empty arrangement reads as empty.
   if arrangement.storage.isEmpty:
@@ -175,7 +187,7 @@ func glyphData*(arrangement: GlyphArrangement): lent GlyphArrangementData {.inli
   {.cast(raises: []).}:
     result = arrangement.storage[]
 
-func glyphData*(
+proc glyphData*(
     arrangement: var GlyphArrangement
 ): var GlyphArrangementData {.inline.} =
   ## Copy-on-write access: unshares the storage before it can be modified.
@@ -285,30 +297,27 @@ converter toUtf8Runes*(runes: seq[Rune]): Utf8Runes =
   initUtf8Runes(runes)
 
 func len*(runes: Utf8Runes): int =
-  if runes.isNil:
-    0
-  else:
-    int(runes.rdata.runeLength)
+  runes.runeCount
 
 func isEmpty*(runes: Utf8Runes): bool =
   runes.len == 0
 
 func stringValue*(runes: Utf8Runes): string =
   ## Returns the UTF-8 representation.
-  if runes.isNil: "" else: runes.rdata.text
+  runes.utf8
 
 func bytes*(runes: Utf8Runes): lent string =
   ## Borrows the immutable UTF-8 bytes for the lifetime of `runes`.
   ## Raises ValueError for a nil source, which cannot supply a borrowed string.
   if runes.isNil:
     raise newException(ValueError, "cannot borrow bytes from nil Utf8Runes")
-  runes.rdata.text
+  runes.utf8
 
 func byteLength*(runes: Utf8Runes): int =
-  if runes.isNil: 0 else: runes.rdata.text.len
+  runes.utf8.len
 
 func runeCheckpointCount*(runes: Utf8Runes): int =
-  if runes.isNil: 0 else: runes.rdata.runeByteOffsets.len
+  runes.checkpoints.len
 
 proc toRunes*(runes: Utf8Runes): seq[Rune] =
   ## Materializes decoded runes for APIs that specifically require a sequence.
@@ -332,9 +341,9 @@ proc byteOffsetForRune*(runes: Utf8Runes, index: int): int =
   let checkpoint = index div Utf8RuneIndexStride
   var
     runeIndex = checkpoint * Utf8RuneIndexStride
-    byteOffset = int(runes.rdata.runeByteOffsets[checkpoint])
+    byteOffset = int(runes.checkpoints[checkpoint])
   while runeIndex < index:
-    byteOffset += runes.rdata.text.utf8RuneWidth(byteOffset)
+    byteOffset += runes.utf8.utf8RuneWidth(byteOffset)
     inc runeIndex
   byteOffset
 
@@ -346,17 +355,17 @@ proc runeIndexAtOrBeforeByte*(runes: Utf8Runes, byteOffset: int): int =
     return byteOffset
   var
     lo = 0
-    hi = runes.rdata.runeByteOffsets.len
+    hi = runes.checkpoints.len
   while lo + 1 < hi:
     let mid = (lo + hi) div 2
-    if int(runes.rdata.runeByteOffsets[mid]) <= byteOffset:
+    if int(runes.checkpoints[mid]) <= byteOffset:
       lo = mid
     else:
       hi = mid
   result = lo * Utf8RuneIndexStride
-  var currentByte = int(runes.rdata.runeByteOffsets[lo])
+  var currentByte = int(runes.checkpoints[lo])
   while currentByte < byteOffset and result < runes.len:
-    let nextByte = currentByte + runes.rdata.text.utf8RuneWidth(currentByte)
+    let nextByte = currentByte + runes.utf8.utf8RuneWidth(currentByte)
     if nextByte > byteOffset:
       break
     currentByte = nextByte
@@ -379,7 +388,7 @@ proc `[]`*(runes: Utf8Runes, index: int): Rune =
   if index < 0 or index >= runes.len:
     raise newException(IndexDefect, "UTF-8 rune index out of bounds")
   let byteOffset = runes.byteOffsetForRune(index)
-  runes.rdata.text.runeAt(byteOffset)
+  runes.utf8.runeAt(byteOffset)
 
 proc `[]`*(runes: Utf8Runes, slice: Slice[int]): Utf8Runes =
   let
@@ -394,18 +403,18 @@ proc `[]`*(runes: Utf8Runes, slice: Slice[int]): Utf8Runes =
     stopByte = runes.byteOffsetForRune(stop)
   if startByte == stopByte:
     return initUtf8Runes("")
-  initUtf8Runes(runes.rdata.text[startByte ..< stopByte])
+  initUtf8Runes(runes.utf8[startByte ..< stopByte])
 
 iterator items*(runes: Utf8Runes): Rune =
   ## Iterates decoded runes without materializing a `seq[Rune]`.
   if not runes.isNil:
-    for rune in runes.rdata.text.runes:
+    for rune in runes.utf8.runes:
       yield rune
 
 iterator pairs*(runes: Utf8Runes): tuple[index: int, value: Rune] =
   var index = 0
   if not runes.isNil:
-    for rune in runes.rdata.text.runes:
+    for rune in runes.utf8.runes:
       yield (index, rune)
       inc index
 
@@ -413,7 +422,7 @@ func `==`*(a, b: Utf8Runes): bool {.inline.} =
   if a.isNil or b.isNil:
     a.len == b.len
   else:
-    a.rdata.text == b.rdata.text
+    a.utf8 == b.utf8
 
 func `==`*(a: Utf8Runes, b: openArray[Rune]): bool =
   if a.len != b.len:

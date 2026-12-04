@@ -256,7 +256,9 @@ proc typeset*(
     wrap: bool,
     rasterize: bool,
 ): GlyphArrangement =
-  typesetWithSource(box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, nil)
+  typesetWithSource(
+    box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, Utf8Runes()
+  )
 
 proc typesetSourceSpans*(
     box: Rect,
