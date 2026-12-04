@@ -696,20 +696,18 @@ iterator glyphClusters(
     previous = int(cluster)
     first = after
 
-proc addGlyphSpan(
-    arrangement: var GlyphArrangement, glyphFont: GlyphFont, color: Fill
-) =
-  let glyphIndex = arrangement.arrangedGlyphs.len
-  if arrangement.spans.len > 0 and arrangement.spans[^1].b == glyphIndex - 1 and
-      arrangement.fonts[^1] == glyphFont and arrangement.spanColors[^1] == color:
-    arrangement.edit().spans[^1].b = glyphIndex
+proc addGlyphSpan(data: var GlyphArrangementData, glyphFont: GlyphFont, color: Fill) =
+  let glyphIndex = data.arrangedGlyphs.len
+  if data.spans.len > 0 and data.spans[^1].b == glyphIndex - 1 and
+      data.fonts[^1] == glyphFont and data.spanColors[^1] == color:
+    data.spans[^1].b = glyphIndex
   else:
-    arrangement.edit().spans.add glyphIndex .. glyphIndex
-    arrangement.edit().fonts.add glyphFont
-    arrangement.edit().spanColors.add color
+    data.spans.add glyphIndex .. glyphIndex
+    data.fonts.add glyphFont
+    data.spanColors.add color
 
 proc appendEmptyLineGlyph(
-    arrangement: var GlyphArrangement,
+    data: var GlyphArrangementData,
     decoded: DecodedSource,
     displayByteOffset: int,
     glyphFont: GlyphFont,
@@ -718,8 +716,8 @@ proc appendEmptyLineGlyph(
     glyphText: var string,
 ) =
   let source = decoded.sourceInsertionForDisplayByte(displayByteOffset)
-  arrangement.addGlyphSpan(glyphFont, color)
-  arrangement.edit().arrangedGlyphs.add ArrangedGlyph(
+  data.addGlyphSpan(glyphFont, color)
+  data.arrangedGlyphs.add ArrangedGlyph(
     rasterBackend: currentGlyphRaster(),
     fontId: glyphFont.fontId,
     source: source,
@@ -729,12 +727,12 @@ proc appendEmptyLineGlyph(
     rect: rect(0, 0, 0, glyphFont.lineHeight),
   )
   glyphText.add Rune(0)
-  arrangement.edit().positions.add vec2(0, glyphFont.descentAdj)
-  arrangement.edit().selectionRects.add rect(0, 0, 0, glyphFont.lineHeight)
+  data.positions.add vec2(0, glyphFont.descentAdj)
+  data.selectionRects.add rect(0, 0, 0, glyphFont.lineHeight)
   safeBreakAfter.add true
 
 proc appendShapedGroup(
-    arrangement: var GlyphArrangement,
+    data: var GlyphArrangementData,
     decoded: DecodedSource,
     group: ShapedGroup,
     groupText: string,
@@ -798,8 +796,8 @@ proc appendShapedGroup(
             glyph.codepoint, fontInfo.glyphFont, scale
           )
 
-        arrangement.addGlyphSpan(fontInfo.glyphFont, color)
-        arrangement.edit().arrangedGlyphs.add ArrangedGlyph(
+        data.addGlyphSpan(fontInfo.glyphFont, color)
+        data.arrangedGlyphs.add ArrangedGlyph(
           rasterBackend: rasterBackend,
           fontId: fontInfo.fontId,
           glyphId: FontGlyphId(glyph.codepoint.uint32),
@@ -814,8 +812,8 @@ proc appendShapedGroup(
           rect: selection,
         )
         glyphText.add rune
-        arrangement.edit().positions.add pos
-        arrangement.edit().selectionRects.add selection
+        data.positions.add pos
+        data.selectionRects.add selection
         safeBreakAfter.add runGlyphIndex + 1 == cluster.afterGlyph and clusterBreak
 
         pen += advance
@@ -831,13 +829,22 @@ proc typesetPrepared(
 ): GlyphArrangement =
   threadEffects:
     AppMainThread
+  # Shaping emits about one glyph per rune; reserving up front avoids
+  # regrowing the per-glyph seqs while appending.
+  let glyphCapacity = decoded.runes.len
   result = initGlyphArrangement(
-    contentHash = contentHash, textLayout = FigTextLayout(sourceRunes: decoded.runes)
+    contentHash = contentHash,
+    textLayout = FigTextLayout(
+      sourceRunes: decoded.runes,
+      arrangedGlyphs: newSeqOfCap[ArrangedGlyph](glyphCapacity),
+      positions: newSeqOfCap[Vec2](glyphCapacity),
+      selectionRects: newSeqOfCap[Rect](glyphCapacity),
+    ),
   )
   var
     pen = vec2(0, 0)
     glyphText = newStringOfCap(decoded.runes.len)
-  var safeBreakAfter: seq[bool]
+  var safeBreakAfter = newSeqOfCap[bool](glyphCapacity)
   var resolvedFonts: seq[FigFont]
   var layoutParagraphs = newSeqOfCap[LayoutParagraph](paragraphs.len)
   for paragraph in paragraphs:
@@ -856,7 +863,7 @@ proc typesetPrepared(
         let baseline = groupGlyphFont.descentAdj
         if result.arrangedGlyphs.len == 0:
           pen.y = baseline
-        result.appendShapedGroup(
+        result.edit().appendShapedGroup(
           decoded, group, groupText, pen, safeBreakAfter, glyphText, rightToLeft,
           directionKnown,
         )
@@ -864,7 +871,7 @@ proc typesetPrepared(
     if result.arrangedGlyphs.len == glyphStart and paragraphs.len > 1 and
         paragraph.hasLineStyle:
       let emptyLineFont = glyphFontFor(paragraph.lineStyle.font).glyph
-      result.appendEmptyLineGlyph(
+      result.edit().appendEmptyLineGlyph(
         decoded, paragraph.byteStart, emptyLineFont, paragraph.lineStyle.color,
         safeBreakAfter, glyphText,
       )

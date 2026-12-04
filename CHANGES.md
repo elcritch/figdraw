@@ -18,6 +18,9 @@
   shared: `arrangement.edit().spans.add span`,
   `node.drawOps.edit()[0].box = box`. Setters such as `arrangement.lines = ...`
   and `drawOps.add`/`[]=` are unchanged.
+- HarfBuzz layout shapes straight into the arrangement's storage, with one
+  copy-on-write check per shaped group instead of several per glyph, and
+  reserves the glyph arrays from the rune count instead of regrowing them.
 - Add `examples/siwin_shared_payloads.nim`, a live demo that edits shared text
   and drawable payloads every frame while a worker thread checks the snapshots.
 - Traverse `RenderFragments` children without copying edge tables, and move
