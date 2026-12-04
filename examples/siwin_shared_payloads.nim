@@ -203,7 +203,8 @@ when isMainModule:
     ids: seq[int] ## Card id shown in each logical slot.
     frame = 0
     stats = (invariantFailures: 0, moves: 0, reattaches: 0)
-    frameNanos: seq[float]
+    sceneNanos, renderNanos: seq[float]
+    firstFrameAt, lastFrameAt: MonoTime
     appRunning = true
     workerThread: Thread[void]
 
@@ -276,10 +277,15 @@ when isMainModule:
     if payloads.payloadSum() != payloads.sum:
       inc stats.invariantFailures
 
+    let sceneDone = getMonoTime()
     renderer.beginFrame()
     renderer.renderFrame(tree, size)
     renderer.endFrame()
-    frameNanos.add (getMonoTime() - start).inNanoseconds.float
+    lastFrameAt = getMonoTime()
+    if frame == 1:
+      firstFrameAt = lastFrameAt
+    sceneNanos.add (sceneDone - start).inNanoseconds.float
+    renderNanos.add (lastFrameAt - sceneDone).inNanoseconds.float
 
     if frame == ShotFrame and shotPath.len > 0:
       renderer.takeScreenshot().writeFile(shotPath)
@@ -309,21 +315,24 @@ when isMainModule:
   finally:
     toWorker.send(Packet(frame: -1))
     joinThread(workerThread)
-    frameNanos.sort()
-    let
-      median =
-        if frameNanos.len > 0:
-          frameNanos[frameNanos.len div 2] / 1e6
-        else:
-          0.0
-      p95 =
-        if frameNanos.len > 0:
-          frameNanos[int(frameNanos.len.float * 0.95)] / 1e6
-        else:
-          0.0
-    echo &"frames={frame} workerChecked={checked.load} " &
+    proc percentileMs(values: var seq[float], q: float): float =
+      if values.len == 0:
+        return 0.0
+      values.sort()
+      values[min(values.high, int(values.len.float * q))] / 1e6
+
+    let fps =
+      if frame > 1:
+        float(frame - 1) / ((lastFrameAt - firstFrameAt).inNanoseconds.float / 1e9)
+      else:
+        0.0
+    # Render time includes waiting for the next drawable, so at a fixed refresh
+    # rate it absorbs the idle part of the frame; scene time is the app's work.
+    echo &"frames={frame} fps={fps:.1f} workerChecked={checked.load} " &
       &"mismatches={mismatches.load} invariantFailures={stats.invariantFailures} " &
       &"moves={stats.moves} reattaches={stats.reattaches} " &
-      &"cpuFrameMedianMs={median:.3f} cpuFrameP95Ms={p95:.3f}"
+      &"sceneMedianMs={sceneNanos.percentileMs(0.5):.3f} " &
+      &"sceneP95Ms={sceneNanos.percentileMs(0.95):.3f} " &
+      &"renderInclWaitMedianMs={renderNanos.percentileMs(0.5):.3f}"
     when not defined(emscripten):
       appWindow.close()
