@@ -18,6 +18,10 @@
   shared: `arrangement.edit().spans.add span`,
   `node.drawOps.edit()[0].box = box`. Setters such as `arrangement.lines = ...`
   and `drawOps.add`/`[]=` are unchanged.
+  A `for` loop directly over a getter (`for span in arrangement.spans`) still
+  copies the seq under Nim 2.2, so hot code should index it or pass it to an
+  `openArray` parameter. FigDraw's own glyph, line and span lookups do, and
+  `Utf8Runes` and `DrawOps` iteration read their storage in place.
 - HarfBuzz layout shapes straight into the arrangement's storage, with one
   copy-on-write check per shaped group instead of several per glyph, and
   reserves the glyph arrays from the rune count instead of regrowing them.

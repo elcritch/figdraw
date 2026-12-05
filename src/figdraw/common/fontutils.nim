@@ -343,7 +343,8 @@ proc placeGlyphs*(
     minY = float32.high
     maxX = -float32.high
     maxY = -float32.high
-  for rect in result.selectionRects:
+  for rectIndex in 0 ..< result.selectionRects.len:
+    let rect = result.selectionRects[rectIndex]
     minX = min(minX, rect.x)
     minY = min(minY, rect.y)
     maxX = max(maxX, rect.x + rect.w)

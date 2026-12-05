@@ -203,12 +203,14 @@ proc setLen*(ops: var DrawOps, newLen: Natural) =
     ops.ops.mget().setLen(newLen)
 
 iterator items*(ops: DrawOps): lent DrawableOp =
-  for op in ops.opsSeq():
-    yield op
+  # Index the seq: `for op in ops.opsSeq()` copies every operation. As with a
+  # plain seq, the loop body must not replace `ops`.
+  for i in 0 ..< ops.opsSeq().len:
+    yield ops.opsSeq()[i]
 
 iterator pairs*(ops: DrawOps): (int, lent DrawableOp) =
-  for i, op in ops.opsSeq():
-    yield (i, op)
+  for i in 0 ..< ops.opsSeq().len:
+    yield (i, ops.opsSeq()[i])
 
 iterator mitems*(ops: var DrawOps): var DrawableOp =
   if not ops.ops.isEmpty:
