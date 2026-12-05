@@ -6,6 +6,9 @@
   break-opportunity storage for the whole text up front instead of growing it
   glyph by glyph, which makes wrapped layout about 12% faster.
 
+- HarfBuzz layout caches glyph extents per font and glyph on each thread
+  instead of reading them from the font for every glyph occurrence.
+
 - Draw plain SVG text through the normal FigDraw font layout and glyph cache
   when the caller provides a font resolver.
 
