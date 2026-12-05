@@ -124,7 +124,7 @@ proc `+`*(a, b: FigIdx): FigIdx {.borrow.}
 proc `<=`*(a, b: FigIdx): bool {.borrow.}
 proc `==`*(a, b: FigIdx): bool {.borrow.}
 
-var emptyDrawOps {.threadvar.}: seq[DrawableOp]
+let emptyDrawOps: seq[DrawableOp] = @[] # never written; avoids a threadvar read
 
 proc toDrawOps*(ops: sink seq[DrawableOp]): DrawOps =
   if ops.len > 0:
@@ -138,8 +138,7 @@ func opsSeq(ops: DrawOps): lent seq[DrawableOp] {.inline.} =
   if ops.ops.isEmpty:
     {.cast(gcsafe), cast(noSideEffect).}:
       return emptyDrawOps
-  {.cast(raises: []).}:
-    result = ops.ops[]
+  ops.ops.unsafeGet()
 
 func asSeq*(ops: DrawOps): lent seq[DrawableOp] {.inline.} =
   ## Borrows the operations without copying them.
