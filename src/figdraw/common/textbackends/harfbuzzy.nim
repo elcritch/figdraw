@@ -832,12 +832,18 @@ proc typesetPrepared(
   threadEffects:
     AppMainThread
   result = GlyphArrangement(
-    contentHash: contentHash, textLayout: FigTextLayout(sourceRunes: decoded.runes)
+    contentHash: contentHash,
+    textLayout: FigTextLayout(
+      sourceRunes: decoded.runes,
+      arrangedGlyphs: newSeqOfCap[ArrangedGlyph](decoded.runes.len),
+      positions: newSeqOfCap[Vec2](decoded.runes.len),
+      selectionRects: newSeqOfCap[Rect](decoded.runes.len),
+    ),
   )
   var
     pen = vec2(0, 0)
     glyphText = newStringOfCap(decoded.runes.len)
-  var safeBreakAfter: seq[bool]
+  var safeBreakAfter = newSeqOfCap[bool](decoded.runes.len)
   var resolvedFonts: seq[FigFont]
   var layoutParagraphs = newSeqOfCap[LayoutParagraph](paragraphs.len)
   for paragraph in paragraphs:

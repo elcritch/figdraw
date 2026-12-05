@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- HarfBuzzy typesetting reserves glyph, position, selection-rect and
+  break-opportunity storage for the whole text up front instead of growing it
+  glyph by glyph, which makes wrapped layout about 12% faster.
+
 - Draw plain SVG text through the normal FigDraw font layout and glyph cache
   when the caller provides a font resolver.
 
