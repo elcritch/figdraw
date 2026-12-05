@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `figdraw/bitmap` for Pixie-compatible pixel access, blending, and resizing
+  with Nim 2 and Nimony.
+
 - Draw plain SVG text through the normal FigDraw font layout and glyph cache
   when the caller provides a font resolver.
 

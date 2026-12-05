@@ -1,4 +1,5 @@
-import buffers, pixie, opengl
+import buffers, opengl
+import ../bitmap
 import std/strutils
 
 type
@@ -131,7 +132,7 @@ proc initTexture*(image: Image): Texture =
   result.magFilter = magLinear
   var data = newSeq[ColorRGBA](image.width * image.height)
   for i in 0 ..< data.len:
-    data[i] = image.data[i]
+    data[i] = image.data[i].rgba
   bindTextureData(result.addr, data[0].addr)
 
 proc updateSubImage*(texture: Texture, x, y: int, image: Image, level: int) =
@@ -144,7 +145,7 @@ proc updateSubImage*(texture: Texture, x, y: int, image: Image, level: int) =
     raise newException(ValueError, "Texture upload exceeds the mip level bounds")
   var data = newSeq[ColorRGBA](image.width * image.height)
   for i in 0 ..< data.len:
-    data[i] = image.data[i]
+    data[i] = image.data[i].rgba
   glBindTexture(GL_TEXTURE_2D, texture.textureId)
   withClientPixels(true):
     glTexSubImage2D(

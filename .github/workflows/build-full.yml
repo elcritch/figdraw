@@ -10,6 +10,21 @@ on:
 
 
 jobs:
+  nimony-bitmap:
+    name: Nimony bitmap
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v6
+    - name: Run standalone bitmap tests
+      run: |
+        release=0.6.4-0c75778f9
+        archive="nimony-$release-linux_amd64.tar.xz"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" \
+          "https://github.com/nim-lang/nimony-website/releases/download/nightly-$release/$archive"
+        echo "8e995b7fadf288c75d298821525a1ce9c6314755b20e65bac6f0e781cf1d74cf  $RUNNER_TEMP/$archive" | sha256sum -c -
+        tar -xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+        "$RUNNER_TEMP/nimony/bin/nimony" c -r --path:src tests/tbitmap.nim
+
   tests:
     if: github.event_name != 'release'
     name: ${{ matrix.os }}-${{ matrix.display }}-${{ matrix.renderer }}-nim-2.2.12
