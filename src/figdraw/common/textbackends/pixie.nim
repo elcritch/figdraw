@@ -42,7 +42,8 @@ proc layoutStyledParagraphs(
   for run in runs:
     spanStarts.add int(run.byteStart)
   var paragraphs = newSeqOfCap[LayoutParagraph](result.lines.len)
-  for line in result.lines:
+  for lineIndex in 0 ..< result.lines.len:
+    let line = result.lines[lineIndex]
     var style = uiSpans[0][0]
     if line.a <= line.b:
       let spanIndex = max(

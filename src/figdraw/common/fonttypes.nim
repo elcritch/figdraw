@@ -407,16 +407,22 @@ proc `[]`*(runes: Utf8Runes, slice: Slice[int]): Utf8Runes =
 
 iterator items*(runes: Utf8Runes): Rune =
   ## Iterates decoded runes without materializing a `seq[Rune]`.
-  if not runes.isNil:
-    for rune in runes.utf8.runes:
-      yield rune
+  # Borrow the bytes: `for rune in runes.utf8.runes` copies the whole string.
+  # `owner` keeps the storage alive if the loop body replaces `runes`.
+  let
+    owner = runes
+    text = addr owner.utf8
+  var offset = 0
+  while offset < text[].len:
+    var rune: Rune
+    fastRuneAt(text[], offset, rune, true)
+    yield rune
 
 iterator pairs*(runes: Utf8Runes): tuple[index: int, value: Rune] =
   var index = 0
-  if not runes.isNil:
-    for rune in runes.utf8.runes:
-      yield (index, rune)
-      inc index
+  for rune in runes.items:
+    yield (index, rune)
+    inc index
 
 func `==`*(a, b: Utf8Runes): bool {.inline.} =
   if a.isNil or b.isNil:
@@ -494,7 +500,9 @@ proc glyphArrangementView*(
     result.runes = owner[].runes[glyphRange]
     result.positions = owner[].positions[glyphRange]
     result.selectionRects = owner[].selectionRects[glyphRange]
-  for spanIndex, span in owner[].spans:
+  # Index the spans: iterating a boxed field copies it.
+  for spanIndex in 0 ..< owner[].spans.len:
+    let span = owner[].spans[spanIndex]
     let first = max(span.a, glyphRange.a)
     let last = min(span.b, glyphRange.b)
     if first <= last:
@@ -726,11 +734,13 @@ func glyphRect*(arrangement: GlyphArrangement, glyphIndex: int): Rect =
 
 func glyphFont*(arrangement: GlyphArrangement, glyphIndex: int): GlyphFont =
   ## Returns the font metrics associated with a visual glyph.
-  for fontIndex, span in arrangement.spans:
-    if glyphIndex in span and fontIndex < arrangement.fonts.len:
-      return arrangement.fonts[fontIndex]
-  if arrangement.fonts.len > 0:
-    arrangement.fonts[0]
+  let data = addr arrangement.glyphData()
+  # Index the spans: `for` over a boxed field copies the whole seq per call.
+  for fontIndex in 0 ..< min(data[].spans.len, data[].fonts.len):
+    if glyphIndex in data[].spans[fontIndex]:
+      return data[].fonts[fontIndex]
+  if data[].fonts.len > 0:
+    data[].fonts[0]
   else:
     GlyphFont()
 
@@ -772,14 +782,17 @@ func selectionLineBox(arrangement: GlyphArrangement, line: Slice[int]): Rect =
     result = rect(0, 0, 0, 0)
 
 func lineForGlyph(arrangement: GlyphArrangement, glyphIndex: int): Slice[int] =
-  if arrangement.lines.len > 0:
-    for line in arrangement.lines:
-      if glyphIndex >= line.a and glyphIndex <= line.b:
-        return line
+  let data = addr arrangement.glyphData()
+  for lineIndex in 0 ..< data[].lines.len:
+    let line = data[].lines[lineIndex]
+    if glyphIndex >= line.a and glyphIndex <= line.b:
+      return line
   0 .. arrangement.glyphCount() - 1
 
 func lineIndexForGlyph(arrangement: GlyphArrangement, glyphIndex: int): int =
-  for lineIndex, line in arrangement.lines:
+  let data = addr arrangement.glyphData()
+  for lineIndex in 0 ..< data[].lines.len:
+    let line = data[].lines[lineIndex]
     if glyphIndex >= line.a and glyphIndex <= line.b:
       return lineIndex
   0
@@ -805,8 +818,10 @@ func lineGlyphRanges*(arrangement: GlyphArrangement): seq[Slice[int]] =
     result.add 0 .. count - 1
     return
 
-  for rawLine in arrangement.lines:
-    let line = arrangement.normalizedGlyphLine(rawLine)
+  let data = addr arrangement.glyphData()
+  result = newSeqOfCap[Slice[int]](data[].lines.len)
+  for lineIndex in 0 ..< data[].lines.len:
+    let line = arrangement.normalizedGlyphLine(data[].lines[lineIndex])
     if line.a <= line.b:
       result.add line
 
@@ -1011,9 +1026,9 @@ func selectionBandsForRange(
     return
 
   if arrangement.lines.len > 0:
-    for line in arrangement.lines:
+    for lineIndex in 0 ..< arrangement.lines.len:
       arrangement.addSelectionBandsForLine(
-        line, selectionStart, selectionEnd, sourceKind, result
+        arrangement.lines[lineIndex], selectionStart, selectionEnd, sourceKind, result
       )
   else:
     arrangement.addSelectionBandsForLine(

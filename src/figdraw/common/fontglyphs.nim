@@ -206,7 +206,9 @@ iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
   let arrangedGlyphCount = arrangement.glyphCount()
 
   block:
-    for i, span in arrangement.spans:
+    # Index the spans: `for` over a boxed field copies the whole seq.
+    for i in 0 ..< arrangement.spans.len:
+      let span = arrangement.spans[i]
       if span.a > span.b:
         continue
       if idx < span.a:

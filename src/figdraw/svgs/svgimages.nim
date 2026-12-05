@@ -423,7 +423,8 @@ proc addSvgText(
   if layout.arrangedGlyphs.len == 0:
     return
   resource.textFonts[textFont.fontId] = textFont
-  for glyphFont in layout.fonts:
+  for fontIndex in 0 ..< layout.fonts.len:
+    let glyphFont = layout.fonts[fontIndex]
     if glyphFont.fontId notin resource.textFonts:
       resource.textFonts[glyphFont.fontId] = fontRef(getFigFont(glyphFont.fontId))
 

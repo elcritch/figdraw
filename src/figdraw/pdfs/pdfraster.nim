@@ -416,7 +416,8 @@ proc showText(
   if layout.arrangedGlyphs.len == 0:
     return
   page.output.fonts[font.fontId] = font
-  for glyphFont in layout.fonts:
+  for fontIndex in 0 ..< layout.fonts.len:
+    let glyphFont = layout.fonts[fontIndex]
     if glyphFont.fontId notin page.output.fonts:
       page.output.fonts[glyphFont.fontId] = fontRef(getFigFont(glyphFont.fontId))
 
