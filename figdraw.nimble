@@ -1,4 +1,4 @@
-version = "0.50.2"
+version = "0.51.0"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"

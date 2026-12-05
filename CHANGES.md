@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.51.0
+
 - Share heavy `Fig` payloads instead of deep-copying them. `GlyphArrangement`
   keeps its glyph, line and span storage in a thetos `Box`, `Utf8Runes` is an
   immutable boxed buffer instead of a `ref`, and `drawOps` is a boxed
