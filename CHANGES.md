@@ -25,6 +25,8 @@
 - HarfBuzz layout shapes straight into the arrangement's storage, with one
   copy-on-write check per shaped group instead of several per glyph, and
   reserves the glyph arrays from the rune count instead of regrowing them.
+- HarfBuzz layout caches glyph extents per font and glyph on each thread
+  instead of reading them from the font for every glyph occurrence.
 - Read boxed payloads with thetos's non-raising `Box.unsafeGet` after the
   empty check. Under `--exceptions:goto`, a raising read made every caller
   load the thread-local error flag, and text layout runs these readers once

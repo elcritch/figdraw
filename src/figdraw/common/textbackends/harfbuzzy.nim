@@ -57,6 +57,10 @@ type
     glyphFont: GlyphFont
 
 var harfbuzzTypefaceCache {.threadvar.}: Table[FontId, hb.Typeface]
+var harfbuzzGlyphExtentsCache {.threadvar.}:
+  Table[(FontId, hb.Codepoint), tuple[found: bool, extents: hb.GlyphExtents]]
+  ## Raw extents per font and glyph. Typefaces are cached per `FontId` and never
+  ## replaced, so an entry stays valid for the thread's lifetime.
 
 func utf8RuneWidth(text: string, byteOffset: int): int {.inline.} =
   if byteOffset < 0 or byteOffset >= text.len:
@@ -437,19 +441,34 @@ proc sourceIsWhitespace(decoded: DecodedSource, source: GlyphSourceRange): bool 
     offset += max(decoded.runes.bytes.runeLenAt(offset), 1)
   true
 
-proc imageOffsetForGlyph(
-    typeface: hb.Typeface, glyphId: hb.Codepoint, font: GlyphFont, scale: float32
-): Vec2 =
+proc cachedGlyphExtents(
+    typeface: hb.Typeface, fontId: FontId, glyphId: hb.Codepoint
+): tuple[found: bool, extents: hb.GlyphExtents] =
+  ## Reading extents from the font costs a glyph-table lookup per glyph, and
+  ## layout repeats it for every occurrence of the same glyph.
+  let key = (fontId, glyphId)
+  harfbuzzGlyphExtentsCache.withValue(key, cached):
+    return cached[]
   try:
-    let extents = typeface.font.glyphExtents(glyphId)
-    let
-      x0 = extents.xBearing.float32 * scale
-      x1 = x0 + extents.width.float32 * scale
-      y0 = font.descentAdj - extents.yBearing.float32 * scale
-      y1 = y0 - extents.height.float32 * scale
-    result = vec2(floor(min(0.0'f32, min(x0, x1))), floor(min(0.0'f32, min(y0, y1))))
+    result = (true, typeface.font.glyphExtents(glyphId))
   except ValueError:
-    result = vec2(0, 0)
+    result = (false, hb.GlyphExtents())
+  harfbuzzGlyphExtentsCache[key] = result
+
+proc imageOffsetForGlyph(
+    fontInfo: HarfbuzzFontInfo, glyphId: hb.Codepoint, scale: float32
+): Vec2 =
+  let
+    font = fontInfo.glyphFont
+    (found, extents) = fontInfo.typeface.cachedGlyphExtents(fontInfo.fontId, glyphId)
+  if not found:
+    return vec2(0, 0)
+  let
+    x0 = extents.xBearing.float32 * scale
+    x1 = x0 + extents.width.float32 * scale
+    y0 = font.descentAdj - extents.yBearing.float32 * scale
+    y1 = y0 - extents.height.float32 * scale
+  vec2(floor(min(0.0'f32, min(x0, x1))), floor(min(0.0'f32, min(y0, y1))))
 
 proc toHarfbuzzFeatures(features: openArray[FontFeature]): seq[hb.Feature] =
   for feature in features:
@@ -649,8 +668,7 @@ proc resolvePlacedGlyph*(
   if glyphId != 0 or not result.skipsRaster:
     let scale = selected.typeface.pxScale(resolvedFont)
     result.advance = selected.typeface.font.horizontalAdvance(glyphId).float32 * scale
-    result.imageOffset =
-      imageOffsetForGlyph(selected.typeface, glyphId, selected.glyphFont, scale)
+    result.imageOffset = imageOffsetForGlyph(selected, glyphId, scale)
 
 proc harfbuzzHyphenResolver(): HyphenResolver =
   ## Visible hyphens in the font of the glyph that precedes a break.
@@ -792,9 +810,7 @@ proc appendShapedGroup(
           selectionWidth = max(abs(advance.x), 0.0'f32)
           selection =
             rect(drawPos.x, drawPos.y, selectionWidth, fontInfo.glyphFont.lineHeight)
-          imageOffset = fontInfo.typeface.imageOffsetForGlyph(
-            glyph.codepoint, fontInfo.glyphFont, scale
-          )
+          imageOffset = fontInfo.imageOffsetForGlyph(glyph.codepoint, scale)
 
         data.addGlyphSpan(fontInfo.glyphFont, color)
         data.arrangedGlyphs.add ArrangedGlyph(
