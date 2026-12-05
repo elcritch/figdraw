@@ -382,6 +382,49 @@ suite "RenderFragments APIs":
     check fragments.childIds(parentRoot) == @[30]
     check fragments.materialize()[0.ZLevel].nodes.len == 3
 
+  test "parent links follow moves, removals and base index shifts":
+    proc single(id: int): RenderList =
+      discard result.addRoot(testFig(id))
+
+    let fragments = newRenderFragments()
+    let root = fragments.addRoot(0.ZLevel, testFig(10))
+    let a = fragments.attachChildFragment(0.ZLevel, root, 0, single(20))
+    let aRoot = fragments.fragmentRoots(a)[0]
+    let b = fragments.attachChildFragment(aRoot, 0, single(30))
+    let bRoot = fragments.fragmentRoots(b)[0]
+    let c = fragments.attachChildFragment(bRoot, 0, single(40))
+    let other = fragments.attachChildFragment(0.ZLevel, root, 1, single(50))
+    let otherRoot = fragments.fragmentRoots(other)[0]
+
+    # A grandparent cannot move beneath its grandchild.
+    expect RenderFragmentError:
+      discard fragments.moveFragment(a, fragments.fragmentRoots(c)[0], 0)
+
+    # Reparent `c` into a different owner, then remove it from there.
+    let movedC = fragments.moveFragment(c, otherRoot, 0)
+    check fragments.childIds(bRoot).len == 0
+    check fragments.childIds(otherRoot) == @[40]
+    fragments.removeFragment(movedC)
+    check fragments.childIds(otherRoot).len == 0
+    check not fragments.isValid(movedC)
+
+    # Base inserts shift physical indexes; parent links still find `a`.
+    discard fragments.insertRoot(0.ZLevel, testFig(5), 0)
+    discard fragments.insertChild(0.ZLevel, 1.FigIdx, testFig(15), 0)
+    let newRoot = fragments.nodeCursor(0.ZLevel, 1.FigIdx)
+    check fragments.childIds(newRoot) == @[15, 20, 50]
+    let movedA = fragments.moveFragment(a, newRoot, 2)
+    check fragments.childIds(newRoot) == @[15, 50, 20]
+    check fragments.childIds(fragments.fragmentRoots(movedA)[0]) == @[30]
+
+    # Removing an owner detaches its nested fragments.
+    fragments.removeFragment(movedA)
+    check not fragments.isValid(b)
+    expect RenderFragmentError:
+      fragments.removeFragment(b)
+    check fragments.childIds(newRoot) == @[15, 50]
+    check fragments.materialize()[0.ZLevel].nodes.mapIt(it.nodeId()) == @[5, 10, 15, 50]
+
   test "moves an empty fragment slot before restoring its contents":
     let fragments = newRenderFragments()
     let root = fragments.addRoot(0.ZLevel, testFig(10))
@@ -600,6 +643,28 @@ suite "RenderFragments APIs":
     check fragments[cursor].parent == (-1).FigIdx
     check fragments[cursor].childCount == 1
     check fragments.childIds(cursor) == @[20]
+
+  test "children tolerates edge-table growth in the loop body":
+    let fragments = newRenderFragments()
+    let root = fragments.addRoot(0.ZLevel, testFig(1))
+    var expected: seq[int]
+    for id in 100 ..< 164:
+      discard fragments.addChild(0.ZLevel, root, testFig(id))
+      expected.add id
+
+    var visited: seq[int]
+    var level = 1
+    for child in fragments.children(fragments.nodeCursor(0.ZLevel, root)):
+      visited.add fragments[child].nodeId()
+      # Each attach adds a new parent key to the edge table, and each new
+      # level adds a layer entry; both can rehash the tables being iterated.
+      var contents = RenderList()
+      discard contents.addRoot(testFig(1000 + visited.len))
+      discard fragments.attachChildFragment(child, 0, move contents)
+      discard fragments.rootCursors(level.ZLevel)
+      inc level
+
+    check visited == expected
 
   test "materializes nested fragments in logical order":
     let fragments = newRenderFragments()

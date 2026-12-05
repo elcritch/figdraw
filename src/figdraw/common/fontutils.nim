@@ -284,14 +284,14 @@ proc placeGlyphs*(
     let runeByteLength = ($rune).len
 
     if result.fonts.len == 0 or result.fonts[^1] != resolved.glyphFont:
-      result.fonts.add resolved.glyphFont
-      result.spanColors.add style.color
-      result.spans.add glyphIndex .. glyphIndex
+      result.edit().fonts.add resolved.glyphFont
+      result.edit().spanColors.add style.color
+      result.edit().spans.add glyphIndex .. glyphIndex
     else:
-      result.spans[^1].b = glyphIndex
+      result.edit().spans[^1].b = glyphIndex
 
     sourceText.add rune
-    result.arrangedGlyphs.add ArrangedGlyph(
+    result.edit().arrangedGlyphs.add ArrangedGlyph(
       rasterBackend: backendState.currentGlyphRaster(),
       fontId: resolved.glyphFont.fontId,
       glyphId: resolved.glyphId,
@@ -311,8 +311,8 @@ proc placeGlyphs*(
       rect: selection,
     )
     glyphText.add rune
-    result.positions.add baselinePos
-    result.selectionRects.add selection
+    result.edit().positions.add baselinePos
+    result.edit().selectionRects.add selection
     byteOffset += runeByteLength
 
     contentHash =
@@ -343,7 +343,8 @@ proc placeGlyphs*(
     minY = float32.high
     maxX = -float32.high
     maxY = -float32.high
-  for rect in result.selectionRects:
+  for rectIndex in 0 ..< result.selectionRects.len:
+    let rect = result.selectionRects[rectIndex]
     minX = min(minX, rect.x)
     minY = min(minY, rect.y)
     maxX = max(maxX, rect.x + rect.w)

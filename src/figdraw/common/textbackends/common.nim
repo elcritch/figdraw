@@ -74,8 +74,8 @@ proc calcMinMaxContent*(
     longestWordLen = max(longestWordLen, currLen)
 
   var maxLine = 0.0
-  for font in textLayout.fonts:
-    maxLine = max(maxLine, font.lineHeight)
+  for fontIndex in 0 ..< textLayout.fonts.len:
+    maxLine = max(maxLine, textLayout.fonts[fontIndex].lineHeight)
 
   result.minSize.x = longestWordLen
   result.minSize.y = maxLine

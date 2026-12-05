@@ -10,16 +10,26 @@ mutable objects safe to share concurrently.
 | Type | Owning references and invariant |
 | --- | --- |
 | `Fig`, `RenderList`, `Renders` | Own drawing values and text payloads. `Fig.parent` is an integer index; nodes never retain their owner. |
-| `RenderFragment` | Owns descendant fragments only. It has no parent or tree reference. |
+| `RenderFragment` | Owns descendant fragments only. Its `parentFragment` back link is a non-owning `{.cursor.}`. |
 | `RenderFragments` | Owns base lists and downward fragment edges. It never stores handles or cursors. |
 | `RenderFragmentHandle`, `RenderCursor` | Retain the tree and fragment for safe invalidation checks. Nothing in that tree retains them. |
-| `Utf8Runes`, `GlyphArrangement` | UTF-8 storage contains only bytes/checkpoints. Glyph views retain an immutable complete arrangement; that arrangement cannot itself be a view. |
+| `Utf8Runes`, `GlyphArrangement`, `DrawOps` | Immutable payloads in atomically refcounted thetos `Box`es. UTF-8 storage contains only bytes/checkpoints. Glyph views retain an immutable complete arrangement through a `ConstPtr`; that arrangement cannot itself be a view. |
 | `GlyphPosition` | Contains only glyph geometry values. |
 | `RenderTree` | Diagnostic output with downward child references. Callers must not insert the tree itself or an ancestor into its public `children` sequence. |
 
 `moveFragment` rejects both self-attachment and attachment beneath a descendant
-before mutating the graph. Its attachment records contain a parent reference only
-temporarily while moving an edge; fragments do not retain those records.
+before mutating the graph. It finds a fragment's attachment through the
+`parentFragment` cursor, which the tree clears when it detaches the fragment.
+
+## Handing render data to another thread
+
+Text and drawable payloads are shared, never mutated in place while shared, and
+counted atomically, and `Fig` otherwise holds only values and IDs. Copying a
+`Fig` or `RenderList` is therefore enough to hand render data to another thread;
+no deep "isolate" pass is needed. `Renders` is a `ref`, so copy its layers
+rather than the reference.
+A writer that changes a payload through `edit()`, a setter or `drawOps.add`
+first gets its own copy when any other value, on any thread, still shares it.
 
 Transfer exclusive ownership through an isolated channel payload and release
 producer-side aliases before handoff. Acyclic annotations do not make reference

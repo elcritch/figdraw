@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Share heavy `Fig` payloads instead of deep-copying them. `GlyphArrangement`
+  keeps its glyph, line and span storage in a thetos `Box`, `Utf8Runes` is an
+  immutable boxed buffer instead of a `ref`, and `drawOps` is a boxed
+  `DrawOps`. Copying a text or drawable `Fig` now costs atomic refcount
+  increments, so a plain copy is enough to hand render data to another thread.
+  Build arrangements with `initGlyphArrangement(...)` instead of a
+  `GlyphArrangement(textLayout: ..., spans: ...)` literal, and use
+  `default(Utf8Runes)` instead of `nil`. `DrawOps` keeps the common `seq`
+  operations.
+  Requires Nim 2.2.12 and thetos.
+- Breaking: arrangement field getters (`arrangement.spans`, `.positions`, ...)
+  and `drawOps[i]` are read-only, so reading never copies shared storage.
+  Change storage in place with `edit()`, which copies it first only when it is
+  shared: `arrangement.edit().spans.add span`,
+  `node.drawOps.edit()[0].box = box`. Setters such as `arrangement.lines = ...`
+  and `drawOps.add`/`[]=` are unchanged.
+  A `for` loop directly over a getter (`for span in arrangement.spans`) still
+  copies the seq under Nim 2.2, so hot code should index it or pass it to an
+  `openArray` parameter. FigDraw's own glyph, line and span lookups do, and
+  `Utf8Runes` and `DrawOps` iteration read their storage in place.
+- Add `examples/siwin_shared_payloads.nim`, a live demo that edits shared text
+  and drawable payloads every frame while a worker thread checks the snapshots.
+- Traverse `RenderFragments` children without copying edge tables, and move
+  nodes instead of copying them in `materialize` and `Renders.setLayer`.
+- Find a fragment's attachment through a non-owning parent link, so
+  `moveFragment` and `removeFragment` no longer search the whole graph.
+
 - Draw plain SVG text through the normal FigDraw font layout and glyph cache
   when the caller provides a font resolver.
 

@@ -42,7 +42,8 @@ proc layoutStyledParagraphs(
   for run in runs:
     spanStarts.add int(run.byteStart)
   var paragraphs = newSeqOfCap[LayoutParagraph](result.lines.len)
-  for line in result.lines:
+  for lineIndex in 0 ..< result.lines.len:
+    let line = result.lines[lineIndex]
     var style = uiSpans[0][0]
     if line.a <= line.b:
       let spanIndex = max(
@@ -54,17 +55,17 @@ proc layoutStyledParagraphs(
     )
   let lines =
     result.breakParagraphLines(paragraphs, [], box.w, wrap, pixieHyphenResolver())
-  result.reflowParagraphLines(lines, paragraphs, box.w, wrap)
+  result.edit().reflowParagraphLines(lines, paragraphs, box.w, wrap)
   var alignmentBox = box
   if minContent:
     alignmentBox.h = max(alignmentBox.h, result.calcMinMaxContent().bounding.h)
-  result.alignParagraphLines(lines, paragraphs, alignmentBox, hAlign, vAlign)
+  result.edit().alignParagraphLines(lines, paragraphs, alignmentBox, hAlign, vAlign)
   let content = result.calcMinMaxContent()
   result.minSize = content.minSize
   result.maxSize = content.maxSize
   result.bounding = content.bounding
   if minContent:
-    result.minSize.y = max(result.minSize.y, result.bounding.h)
+    result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
 
 proc typesetWithSource(
     box: Rect,
@@ -210,9 +211,9 @@ proc typesetWithSource(
         maxSize = result.maxSize,
         bounding = result.bounding
 
-      result.minSize.y = result.bounding.h
+      result.edit().minSize.y = result.bounding.h
     else:
-      result.minSize.y = max(result.minSize.y, result.bounding.h)
+      result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
 
   if rasterize:
     result.generateGlyphImages()
@@ -229,7 +230,9 @@ proc typeset*(
   ## Typesets with Pixie, then converts to FigDraw's backend-neutral data.
   threadEffects:
     AppMainThread
-  typesetWithSource(box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, nil, [])
+  typesetWithSource(
+    box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, Utf8Runes(), []
+  )
 
 proc typesetSourceSpans*(
     box: Rect,

@@ -702,11 +702,11 @@ proc addGlyphSpan(
   let glyphIndex = arrangement.arrangedGlyphs.len
   if arrangement.spans.len > 0 and arrangement.spans[^1].b == glyphIndex - 1 and
       arrangement.fonts[^1] == glyphFont and arrangement.spanColors[^1] == color:
-    arrangement.spans[^1].b = glyphIndex
+    arrangement.edit().spans[^1].b = glyphIndex
   else:
-    arrangement.spans.add glyphIndex .. glyphIndex
-    arrangement.fonts.add glyphFont
-    arrangement.spanColors.add color
+    arrangement.edit().spans.add glyphIndex .. glyphIndex
+    arrangement.edit().fonts.add glyphFont
+    arrangement.edit().spanColors.add color
 
 proc appendEmptyLineGlyph(
     arrangement: var GlyphArrangement,
@@ -719,7 +719,7 @@ proc appendEmptyLineGlyph(
 ) =
   let source = decoded.sourceInsertionForDisplayByte(displayByteOffset)
   arrangement.addGlyphSpan(glyphFont, color)
-  arrangement.arrangedGlyphs.add ArrangedGlyph(
+  arrangement.edit().arrangedGlyphs.add ArrangedGlyph(
     rasterBackend: currentGlyphRaster(),
     fontId: glyphFont.fontId,
     source: source,
@@ -729,8 +729,8 @@ proc appendEmptyLineGlyph(
     rect: rect(0, 0, 0, glyphFont.lineHeight),
   )
   glyphText.add Rune(0)
-  arrangement.positions.add vec2(0, glyphFont.descentAdj)
-  arrangement.selectionRects.add rect(0, 0, 0, glyphFont.lineHeight)
+  arrangement.edit().positions.add vec2(0, glyphFont.descentAdj)
+  arrangement.edit().selectionRects.add rect(0, 0, 0, glyphFont.lineHeight)
   safeBreakAfter.add true
 
 proc appendShapedGroup(
@@ -799,7 +799,7 @@ proc appendShapedGroup(
           )
 
         arrangement.addGlyphSpan(fontInfo.glyphFont, color)
-        arrangement.arrangedGlyphs.add ArrangedGlyph(
+        arrangement.edit().arrangedGlyphs.add ArrangedGlyph(
           rasterBackend: rasterBackend,
           fontId: fontInfo.fontId,
           glyphId: FontGlyphId(glyph.codepoint.uint32),
@@ -814,8 +814,8 @@ proc appendShapedGroup(
           rect: selection,
         )
         glyphText.add rune
-        arrangement.positions.add pos
-        arrangement.selectionRects.add selection
+        arrangement.edit().positions.add pos
+        arrangement.edit().selectionRects.add selection
         safeBreakAfter.add runGlyphIndex + 1 == cluster.afterGlyph and clusterBreak
 
         pen += advance
@@ -831,8 +831,8 @@ proc typesetPrepared(
 ): GlyphArrangement =
   threadEffects:
     AppMainThread
-  result = GlyphArrangement(
-    contentHash: contentHash, textLayout: FigTextLayout(sourceRunes: decoded.runes)
+  result = initGlyphArrangement(
+    contentHash = contentHash, textLayout = FigTextLayout(sourceRunes: decoded.runes)
   )
   var
     pen = vec2(0, 0)
@@ -889,21 +889,23 @@ proc typesetPrepared(
     layoutParagraphs, safeBreakAfter, box.w, wrap, harfbuzzHyphenResolver()
   )
   if wrap or paragraphs.len > 1 or result.arrangedGlyphs.len == 0 or styled:
-    result.reflowParagraphLines(lines, layoutParagraphs, box.w, wrap)
+    result.edit().reflowParagraphLines(lines, layoutParagraphs, box.w, wrap)
 
   var alignmentBox = box
   if minContent:
     let content = result.calcMinMaxContent()
     alignmentBox.h = max(alignmentBox.h, content.bounding.h)
 
-  result.alignParagraphLines(lines, layoutParagraphs, alignmentBox, hAlign, vAlign)
+  result.edit().alignParagraphLines(
+    lines, layoutParagraphs, alignmentBox, hAlign, vAlign
+  )
 
   let content = result.calcMinMaxContent()
   result.minSize = content.minSize
   result.maxSize = content.maxSize
   result.bounding = content.bounding
   if minContent:
-    result.minSize.y = max(result.minSize.y, result.bounding.h)
+    result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
   result.contentHash = hash((result.contentHash, resolvedFonts))
 
   when figdrawTextBackend == "hybrid" or runtimeTextBackends:

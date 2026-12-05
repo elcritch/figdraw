@@ -88,8 +88,8 @@ suite "native dynlib API":
       doAssert not compiles(default(FontRef).value)
       doAssert not compiles(default(ImageMessageSubscription).inbox)
 
-      let arrangement = GlyphArrangement(
-        textLayout:
+      let arrangement = initGlyphArrangement(
+        textLayout =
           FigTextLayout(lines: @[2 .. 5], arrangedGlyphs: newSeq[ArrangedGlyph](6))
       )
       let ranges: seq[Slice[int]] = figdraw_native_abi.lineGlyphRanges(arrangement)
@@ -322,8 +322,8 @@ suite "native dynlib API":
       check figdraw.toRunes(storage) == sourceRunes
       check storage == sourceRunes
 
-      let arrangement = GlyphArrangement(
-        textLayout: FigTextLayout(sourceRunes: sourceRunes, runes: sourceRunes)
+      let arrangement = initGlyphArrangement(
+        textLayout = FigTextLayout(sourceRunes: sourceRunes, runes: sourceRunes)
       )
       check arrangement.sourceRunes.len == sourceRunes.len
       check arrangement.runes.stringValue() == source

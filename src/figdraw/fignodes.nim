@@ -1,6 +1,7 @@
 import std/[tables, hashes]
 export tables, hashes
 
+import thetos/box
 import ./figbasics
 export figbasics
 
@@ -42,6 +43,13 @@ type
     of dkFilledQuad:
       quadVertices*: array[4, Vec2]
 
+  DrawOps* = object
+    ## Drawable operations shared between copies of a `Fig`.
+    ##
+    ## Copying costs an atomic refcount increment. Writes through a `var`
+    ## (`add`, `[]=`, `mitems`) copy the operations first when they are shared.
+    ops: Box[seq[DrawableOp]]
+
   RenderList* = object
     nodes*: seq[Fig]
     rootIds*: seq[FigIdx]
@@ -82,7 +90,7 @@ type
       drawStroke*: RenderStroke
       drawSteps*: uint16
       drawAa*: float32
-      drawOps*: seq[DrawableOp]
+      drawOps*: DrawOps
     of nkImage:
       image*: ImageStyle
     of nkMsdfImage:
@@ -115,6 +123,106 @@ proc `$`*(id: FigIdx): string =
 proc `+`*(a, b: FigIdx): FigIdx {.borrow.}
 proc `<=`*(a, b: FigIdx): bool {.borrow.}
 proc `==`*(a, b: FigIdx): bool {.borrow.}
+
+var emptyDrawOps {.threadvar.}: seq[DrawableOp]
+
+proc toDrawOps*(ops: sink seq[DrawableOp]): DrawOps =
+  if ops.len > 0:
+    result.ops = box(ops)
+
+converter toDrawOpsConverter*(ops: sink seq[DrawableOp]): DrawOps =
+  ## Keeps `drawOps: @[op]` and `node.drawOps = ops` source compatible.
+  toDrawOps(ops)
+
+func opsSeq(ops: DrawOps): lent seq[DrawableOp] {.inline.} =
+  if ops.ops.isEmpty:
+    {.cast(gcsafe), cast(noSideEffect).}:
+      return emptyDrawOps
+  {.cast(raises: []).}:
+    result = ops.ops[]
+
+func asSeq*(ops: DrawOps): lent seq[DrawableOp] {.inline.} =
+  ## Borrows the operations without copying them.
+  ops.opsSeq()
+
+func len*(ops: DrawOps): int {.inline.} =
+  ops.opsSeq().len
+
+func `[]`*(ops: DrawOps, index: int): lent DrawableOp {.inline.} =
+  ops.opsSeq()[index]
+
+func `[]`*(ops: DrawOps, index: BackwardsIndex): lent DrawableOp {.inline.} =
+  ops.opsSeq()[ops.len - int(index)]
+
+func `[]`*(ops: DrawOps, slice: HSlice[int, int]): seq[DrawableOp] =
+  ## Copies a range of operations, like slicing a `seq`.
+  # Through `toOpenArray`: `seq[slice]` would resolve back to this overload
+  # through `toDrawOpsConverter`.
+  @(ops.opsSeq().toOpenArray(slice.a, slice.b))
+
+func high*(ops: DrawOps): int {.inline.} =
+  ops.len - 1
+
+func low*(ops: DrawOps): int {.inline.} =
+  0
+
+func `@`*(ops: DrawOps): seq[DrawableOp] =
+  ## Copies the operations into a new `seq`.
+  ops.opsSeq()
+
+proc edit*(ops: var DrawOps): var seq[DrawableOp] {.inline.} =
+  ## Copy-on-write access for in-place changes, such as
+  ## `node.drawOps.edit()[0].box = box`. Copies the operations first when
+  ## other `Fig` values share them. Indexing and iteration never copy.
+  ops.ops.mget()
+
+proc `[]=`*(ops: var DrawOps, index: int, op: sink DrawableOp) {.inline.} =
+  ops.ops.mget()[index] = op
+
+proc add*(ops: var DrawOps, op: sink DrawableOp) =
+  ops.ops.mget().add op
+
+proc add*(ops: var DrawOps, more: openArray[DrawableOp]) =
+  if more.len > 0:
+    ops.ops.mget().add more
+
+proc insert*(ops: var DrawOps, op: sink DrawableOp, index = 0) =
+  ops.ops.mget().insert(op, index)
+
+proc delete*(ops: var DrawOps, index: int) =
+  ## Removes the operation at `index`, keeping the order of the rest.
+  ops.ops.mget().delete(index)
+
+proc del*(ops: var DrawOps, index: int) =
+  ## Removes the operation at `index` in O(1) by moving the last one into it.
+  ops.ops.mget().del(index)
+
+proc setLen*(ops: var DrawOps, newLen: Natural) =
+  if newLen == 0:
+    ops.ops = default(Box[seq[DrawableOp]])
+  elif newLen != ops.len:
+    ops.ops.mget().setLen(newLen)
+
+iterator items*(ops: DrawOps): lent DrawableOp =
+  # Index the seq: `for op in ops.opsSeq()` copies every operation. As with a
+  # plain seq, the loop body must not replace `ops`.
+  for i in 0 ..< ops.opsSeq().len:
+    yield ops.opsSeq()[i]
+
+iterator pairs*(ops: DrawOps): (int, lent DrawableOp) =
+  for i in 0 ..< ops.opsSeq().len:
+    yield (i, ops.opsSeq()[i])
+
+iterator mitems*(ops: var DrawOps): var DrawableOp =
+  if not ops.ops.isEmpty:
+    for op in ops.ops.mget().mitems:
+      yield op
+
+func sameDrawOps*(a, b: DrawOps): bool {.inline.} =
+  ## True when both share one operation snapshot. O(1).
+  if a.ops.isEmpty or b.ops.isEmpty:
+    return a.ops.isEmpty and b.ops.isEmpty
+  unsafeAddr(a.opsSeq()) == unsafeAddr(b.opsSeq())
 
 proc validIdx(list: RenderList, idx: FigIdx): bool =
   idx.int >= 0 and idx.int < list.nodes.len
@@ -265,6 +373,13 @@ proc prepareDrawableStroke*(node: var Fig) =
   ## Raw drawables remain inset unless `centeredStroke` is enabled.
   if node.kind != nkDrawable:
     return
+  var needsBounds = false
+  for op in node.drawOps:
+    if op.centeredStroke and op.kind in {dkCircle, dkEllipse}:
+      needsBounds = true
+      break
+  if not needsBounds:
+    return # Leave shared operations shared.
   let halfWidth = max(0.0'f32, node.drawStroke.weight) * 0.5'f32
   for op in node.drawOps.mitems:
     if op.centeredStroke:
@@ -373,7 +488,7 @@ proc clear*(list: var RenderList) =
 func len*(list: RenderList): int =
   list.nodes.len
 
-proc addRoot*(list: var RenderList, root: Fig): FigIdx {.discardable.} =
+proc addRoot*(list: var RenderList, root: sink Fig): FigIdx {.discardable.} =
   ## Appends `root` to `list.nodes`, sets `root.parent = -1`, and adds the
   ## node index to `list.rootIds`.
   ##
@@ -383,9 +498,9 @@ proc addRoot*(list: var RenderList, root: Fig): FigIdx {.discardable.} =
   let newIdx = list.nodes.len
   assert newIdx <= high(int16).int
 
-  var rootNode = root
+  var rootNode = move root
   rootNode.parent = (-1).FigIdx
-  list.nodes.add rootNode
+  list.nodes.add move rootNode
   result = newIdx.FigIdx
   list.rootIds.add result
 
@@ -410,7 +525,7 @@ proc insertRoot*(
   list.recomputeChildCounts()
 
 proc addChild*(
-    list: var RenderList, parentIdx: FigIdx, child: Fig
+    list: var RenderList, parentIdx: FigIdx, child: sink Fig
 ): FigIdx {.discardable.} =
   ## Appends `child` to `list.nodes`, sets `child.parent` from `parentIdx`,
   ## and increments the parent's `childCount`.
@@ -428,9 +543,9 @@ proc addChild*(
     raise newException(ValueError, "RenderList parent childCount overflow")
   inc list.nodes[pidx].childCount
 
-  var childNode = child
+  var childNode = move child
   childNode.parent = parentIdx
-  list.nodes.add childNode
+  list.nodes.add move childNode
   result = newIdx.FigIdx
 
 proc insertChild*(
@@ -518,8 +633,8 @@ iterator pairs*(renders: Renders): (ZLevel, RenderList) =
   for level, list in renders.layers.pairs():
     yield (level, list)
 
-proc setLayer*(renders: Renders, lvl: ZLevel, list: RenderList) =
-  renders.layers[lvl] = list
+proc setLayer*(renders: Renders, lvl: ZLevel, list: sink RenderList) =
+  renders.layers[lvl] = move list
 
 proc clear*(renders: Renders) =
   renders.layers.clear()

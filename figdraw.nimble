@@ -5,9 +5,10 @@ license = "MIT"
 srcDir = "src"
 
 # Dependencies
-requires "nim >= 2.2.4"
+requires "nim >= 2.2.12"
 requires "sigils >= 0.31.0"
 requires "threading >= 0.2.1"
+requires "gh:elcritch/thetos >= 0.14.0"
 requires "pixie >= 5.0.1"
 requires "gh:elcritch/harfbuzzy >= 0.7.3[runtime]"
 requires "chroma >= 0.2.7"

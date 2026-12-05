@@ -17,8 +17,8 @@ proc retainAlias[T](value: T): T {.noinline.} =
 proc makeTransfer(): RenderTransfer =
   let source = initArrangementRunes("a🙂b")
   let owner = shareGlyphArrangement(
-    GlyphArrangement(
-      textLayout: FigTextLayout(
+    initGlyphArrangement(
+      textLayout = FigTextLayout(
         sourceRunes: source,
         runes: source,
         arrangedGlyphs: @[ArrangedGlyph(), ArrangedGlyph(), ArrangedGlyph()],

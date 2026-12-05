@@ -2,6 +2,7 @@ import std/[hashes, isolation, unicode]
 import pkg/harfbuzzy/layout
 export layout
 import threading/smartptrs
+import thetos/box
 import uimaths
 import filltypes
 import ./textbackends/state
@@ -97,17 +98,21 @@ type
     rect*: Rect
 
 type
-  Utf8Runes* = ref object
+  Utf8RunesData = object
+    text: string
+    runeLength: uint32
+    runeByteOffsets: seq[uint32]
+
+  Utf8Runes* = object
     ## UTF-8 text with rune indexing backed by sparse byte checkpoints.
     ##
     ## Layout code keeps positions in runes, but storing a UTF-32-sized value
     ## for every source or display rune wastes substantial memory for ordinary
     ## document text. Checkpoints bound indexed reads without retaining a
-    ## decoded copy of the full string. The immutable buffer is reference
-    ## backed so a `GlyphArrangement` stays compact enough for a `Fig` node.
-    text: string
-    runeLength: uint32
-    runeByteOffsets: seq[uint32]
+    ## decoded copy of the full string. The immutable buffer lives in an
+    ## atomically refcounted `Box`, so copies share it and may cross threads.
+    ## A default value is empty and reports `isNil`.
+    data: Box[Utf8RunesData]
 
   ArrangementRunes = Utf8Runes
 
@@ -115,16 +120,24 @@ type
   FigTextLayout* = TextLayout[ArrangedGlyph, Utf8Runes, Vec2, Rect]
     ## Shared geometry and source storage specialized for FigDraw glyphs.
 
+  GlyphArrangementData* = object
+    ## Glyph and span storage shared between copies of a `GlyphArrangement`.
+    textLayout*: FigTextLayout
+    spans*: seq[Slice[int]] ## The (start, stop) of the spans in the text.
+    fonts*: seq[GlyphFont] ## The font for each span.
+    spanColors*: seq[Fill] ## The fill for each span.
+
   GlyphArrangement* = object
     ## Views retain immutable complete layouts; owners never retain their views.
-    textLayout*: FigTextLayout
+    ##
+    ## Glyph, rune and span storage is boxed: copying an arrangement costs a
+    ## refcount increment, and the field accessors copy the storage only when
+    ## a shared arrangement is written through a `var`.
+    storage: Box[GlyphArrangementData]
     shared*: ConstPtr[GlyphArrangement] ## Immutable owner for a glyph-range view.
     viewGlyphStart*: uint32 ## Inclusive glyph offset in `shared`.
     viewGlyphEnd*: uint32 ## Exclusive glyph offset in `shared`.
     contentHash*: Hash
-    spans*: seq[Slice[int]] ## The (start, stop) of the spans in the text.
-    fonts*: seq[GlyphFont] ## The font for each span.
-    spanColors*: seq[Fill] ## The fill for each span.
 
   TextCaretAffinity* = enum
     CaretLeading
@@ -143,14 +156,101 @@ type
     sskRunes
     sskBytes
 
+var
+  emptyUtf8RunesData {.threadvar.}: Utf8RunesData
+  emptyGlyphArrangementData {.threadvar.}: GlyphArrangementData
+
+func rdata(runes: Utf8Runes): lent Utf8RunesData {.inline.} =
+  if runes.data.isEmpty:
+    {.cast(gcsafe), cast(noSideEffect).}:
+      return emptyUtf8RunesData
+  {.cast(raises: []).}:
+    result = runes.data[]
+
+template utf8(runes: Utf8Runes): string =
+  ## The UTF-8 bytes; empty for a default value.
+  runes.rdata.text
+
+template checkpoints(runes: Utf8Runes): seq[uint32] =
+  ## Byte offsets of every rune checkpoint; empty for a default value.
+  runes.rdata.runeByteOffsets
+
+template runeCount(runes: Utf8Runes): int =
+  ## Number of runes; zero for a default value.
+  int(runes.rdata.runeLength)
+
+func glyphData*(arrangement: GlyphArrangement): lent GlyphArrangementData {.inline.} =
+  ## Borrows the shared glyph storage; an empty arrangement reads as empty.
+  if arrangement.storage.isEmpty:
+    {.cast(gcsafe), cast(noSideEffect).}:
+      return emptyGlyphArrangementData
+  {.cast(raises: []).}:
+    result = arrangement.storage[]
+
+proc edit*(arrangement: var GlyphArrangement): var GlyphArrangementData {.inline.} =
+  ## Copy-on-write access for in-place changes, such as
+  ## `arrangement.edit().spans.add span`. Copies the storage first when other
+  ## arrangements share it. Field getters never copy; they are read-only.
+  arrangement.storage.mget()
+
+func sameGlyphStorage*(a, b: GlyphArrangement): bool {.inline.} =
+  ## True when both arrangements share one storage snapshot. O(1).
+  if a.storage.isEmpty or b.storage.isEmpty:
+    return a.storage.isEmpty and b.storage.isEmpty
+  unsafeAddr(a.glyphData()) == unsafeAddr(b.glyphData())
+
+proc initGlyphArrangement*(
+    textLayout: sink FigTextLayout = FigTextLayout(),
+    spans: sink seq[Slice[int]] = @[],
+    fonts: sink seq[GlyphFont] = @[],
+    spanColors: sink seq[Fill] = @[],
+    contentHash = Hash(0),
+): GlyphArrangement =
+  ## Builds a complete arrangement that owns its glyph storage.
+  GlyphArrangement(
+    storage: box(
+      GlyphArrangementData(
+        textLayout: textLayout, spans: spans, fonts: fonts, spanColors: spanColors
+      )
+    ),
+    contentHash: contentHash,
+  )
+
 include ./textlayoutfields
+
+template textLayout*(arrangement: GlyphArrangement): untyped =
+  arrangement.glyphData().textLayout
+
+template `textLayout=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.edit().textLayout = value
+
+template spans*(arrangement: GlyphArrangement): untyped =
+  ## The (start, stop) of the spans in the text.
+  arrangement.glyphData().spans
+
+template `spans=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.edit().spans = value
+
+template fonts*(arrangement: GlyphArrangement): untyped =
+  ## The font for each span.
+  arrangement.glyphData().fonts
+
+template `fonts=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.edit().fonts = value
+
+template spanColors*(arrangement: GlyphArrangement): untyped =
+  ## The fill for each span.
+  arrangement.glyphData().spanColors
+
+template `spanColors=`*(arrangement: var GlyphArrangement, value: untyped) =
+  arrangement.edit().spanColors = value
 
 func utf8RuneWidth(text: string, byteOffset: int): int {.inline.} =
   if byteOffset < 0 or byteOffset >= text.len:
     return 0
   min(max(runeLenAt(text, byteOffset), 1), text.len - byteOffset)
 
-proc rebuildRuneIndex(runes: Utf8Runes) =
+proc rebuildRuneIndex(runes: var Utf8RunesData) =
   if uint64(runes.text.len) > uint64(high(uint32)):
     raise newException(ValueError, "UTF-8 rune storage exceeds 4 GiB")
   if isAsciiText(runes.text):
@@ -169,17 +269,21 @@ proc rebuildRuneIndex(runes: Utf8Runes) =
 
 proc initUtf8Runes*(text: sink string): Utf8Runes =
   ## Stores UTF-8 text while retaining efficient rune indexing.
-  new result
-  result.text = text
-  result.rebuildRuneIndex()
+  var data = Utf8RunesData(text: text)
+  data.rebuildRuneIndex()
+  Utf8Runes(data: box(move data))
 
 proc initUtf8Runes*(runes: openArray[Rune]): Utf8Runes =
   ## Converts decoded runes to compact UTF-8 storage.
-  new result
-  result.text = newStringOfCap(runes.len)
+  var data = Utf8RunesData(text: newStringOfCap(runes.len))
   for rune in runes:
-    result.text.add rune
-  result.rebuildRuneIndex()
+    data.text.add rune
+  data.rebuildRuneIndex()
+  Utf8Runes(data: box(move data))
+
+func isNil*(runes: Utf8Runes): bool {.inline.} =
+  ## True for default (empty) storage, which has no UTF-8 buffer.
+  runes.data.isEmpty
 
 proc utf8RunesFromText*(text: string): Utf8Runes =
   ## Creates UTF-8-backed storage without retaining the caller's string.
@@ -193,30 +297,27 @@ converter toUtf8Runes*(runes: seq[Rune]): Utf8Runes =
   initUtf8Runes(runes)
 
 func len*(runes: Utf8Runes): int =
-  if runes.isNil:
-    0
-  else:
-    int(runes.runeLength)
+  runes.runeCount
 
 func isEmpty*(runes: Utf8Runes): bool =
   runes.len == 0
 
 func stringValue*(runes: Utf8Runes): string =
   ## Returns the UTF-8 representation.
-  if runes.isNil: "" else: runes.text
+  runes.utf8
 
 func bytes*(runes: Utf8Runes): lent string =
   ## Borrows the immutable UTF-8 bytes for the lifetime of `runes`.
   ## Raises ValueError for a nil source, which cannot supply a borrowed string.
   if runes.isNil:
     raise newException(ValueError, "cannot borrow bytes from nil Utf8Runes")
-  runes.text
+  runes.utf8
 
 func byteLength*(runes: Utf8Runes): int =
-  if runes.isNil: 0 else: runes.text.len
+  runes.utf8.len
 
 func runeCheckpointCount*(runes: Utf8Runes): int =
-  if runes.isNil: 0 else: runes.runeByteOffsets.len
+  runes.checkpoints.len
 
 proc toRunes*(runes: Utf8Runes): seq[Rune] =
   ## Materializes decoded runes for APIs that specifically require a sequence.
@@ -227,16 +328,9 @@ converter toRuneSequence*(runes: Utf8Runes): seq[Rune] =
   runes.toRunes()
 
 proc copyUtf8Runes*(runes: Utf8Runes): Utf8Runes =
-  ## Returns an independent copy suitable for cross-thread ownership transfer.
-  if runes.isNil:
-    return
-  new result
-  result.text = newStringOfCap(runes.text.len)
-  result.text.add runes.text
-  result.runeLength = runes.runeLength
-  result.runeByteOffsets = newSeq[uint32](runes.runeByteOffsets.len)
-  for index, byteOffset in runes.runeByteOffsets:
-    result.runeByteOffsets[index] = byteOffset
+  ## Returns a value sharing the same immutable buffer. Sharing is safe across
+  ## threads because the buffer is atomically refcounted and never mutated.
+  runes
 
 proc byteOffsetForRune*(runes: Utf8Runes, index: int): int =
   if index < 0 or index > runes.len:
@@ -247,9 +341,9 @@ proc byteOffsetForRune*(runes: Utf8Runes, index: int): int =
   let checkpoint = index div Utf8RuneIndexStride
   var
     runeIndex = checkpoint * Utf8RuneIndexStride
-    byteOffset = int(runes.runeByteOffsets[checkpoint])
+    byteOffset = int(runes.checkpoints[checkpoint])
   while runeIndex < index:
-    byteOffset += runes.text.utf8RuneWidth(byteOffset)
+    byteOffset += runes.utf8.utf8RuneWidth(byteOffset)
     inc runeIndex
   byteOffset
 
@@ -261,17 +355,17 @@ proc runeIndexAtOrBeforeByte*(runes: Utf8Runes, byteOffset: int): int =
     return byteOffset
   var
     lo = 0
-    hi = runes.runeByteOffsets.len
+    hi = runes.checkpoints.len
   while lo + 1 < hi:
     let mid = (lo + hi) div 2
-    if int(runes.runeByteOffsets[mid]) <= byteOffset:
+    if int(runes.checkpoints[mid]) <= byteOffset:
       lo = mid
     else:
       hi = mid
   result = lo * Utf8RuneIndexStride
-  var currentByte = int(runes.runeByteOffsets[lo])
+  var currentByte = int(runes.checkpoints[lo])
   while currentByte < byteOffset and result < runes.len:
-    let nextByte = currentByte + runes.text.utf8RuneWidth(currentByte)
+    let nextByte = currentByte + runes.utf8.utf8RuneWidth(currentByte)
     if nextByte > byteOffset:
       break
     currentByte = nextByte
@@ -294,7 +388,7 @@ proc `[]`*(runes: Utf8Runes, index: int): Rune =
   if index < 0 or index >= runes.len:
     raise newException(IndexDefect, "UTF-8 rune index out of bounds")
   let byteOffset = runes.byteOffsetForRune(index)
-  runes.text.runeAt(byteOffset)
+  runes.utf8.runeAt(byteOffset)
 
 proc `[]`*(runes: Utf8Runes, slice: Slice[int]): Utf8Runes =
   let
@@ -309,26 +403,32 @@ proc `[]`*(runes: Utf8Runes, slice: Slice[int]): Utf8Runes =
     stopByte = runes.byteOffsetForRune(stop)
   if startByte == stopByte:
     return initUtf8Runes("")
-  initUtf8Runes(runes.text[startByte ..< stopByte])
+  initUtf8Runes(runes.utf8[startByte ..< stopByte])
 
 iterator items*(runes: Utf8Runes): Rune =
   ## Iterates decoded runes without materializing a `seq[Rune]`.
-  if not runes.isNil:
-    for rune in runes.text.runes:
-      yield rune
+  # Borrow the bytes: `for rune in runes.utf8.runes` copies the whole string.
+  # `owner` keeps the storage alive if the loop body replaces `runes`.
+  let
+    owner = runes
+    text = addr owner.utf8
+  var offset = 0
+  while offset < text[].len:
+    var rune: Rune
+    fastRuneAt(text[], offset, rune, true)
+    yield rune
 
 iterator pairs*(runes: Utf8Runes): tuple[index: int, value: Rune] =
   var index = 0
-  if not runes.isNil:
-    for rune in runes.text.runes:
-      yield (index, rune)
-      inc index
+  for rune in runes.items:
+    yield (index, rune)
+    inc index
 
 func `==`*(a, b: Utf8Runes): bool {.inline.} =
   if a.isNil or b.isNil:
     a.len == b.len
   else:
-    a.text == b.text
+    a.utf8 == b.utf8
 
 func `==`*(a: Utf8Runes, b: openArray[Rune]): bool =
   if a.len != b.len:
@@ -346,7 +446,9 @@ func utf8RunesEqual*(a, b: Utf8Runes): bool =
 
 func sameUtf8Runes*(a, b: Utf8Runes): bool {.inline.} =
   ## Checks buffer identity; `==` compares UTF-8 contents instead.
-  system.`==`(a, b)
+  if a.isNil or b.isNil:
+    return a.isNil and b.isNil
+  unsafeAddr(a.rdata()) == unsafeAddr(b.rdata())
 
 func utf8RunesEqualRunes*(a: Utf8Runes, b: openArray[Rune]): bool =
   a == b
@@ -359,35 +461,18 @@ proc initArrangementRunes*(runes: openArray[Rune]): ArrangementRunes =
   ## Creates storage suitable for `GlyphArrangement` rune fields.
   initUtf8Runes(runes)
 
-proc copiedSequence[T](values: openArray[T]): seq[T] =
-  result = newSeqOfCap[T](values.len)
-  for value in values:
-    result.add value
-
 proc shareGlyphArrangement*(layout: sink GlyphArrangement): ConstPtr[GlyphArrangement] =
   ## Freeze one complete layout for read-only sharing across render threads.
-  ## The copy detaches any arrays or UTF-8 buffers also retained by the caller.
+  ## Glyph and UTF-8 storage is atomically refcounted and copy-on-write, so
+  ## the caller may keep using its own copy without affecting the frozen one.
   var owned = move layout
   if not owned.shared.isNil:
     raise newException(ValueError, "cannot freeze a glyph-range view")
-  owned.lines = copiedSequence(owned.lines)
-  owned.spans = copiedSequence(owned.spans)
-  owned.fonts = copiedSequence(owned.fonts)
-  owned.spanColors = copiedSequence(owned.spanColors)
-  owned.arrangedGlyphs = copiedSequence(owned.arrangedGlyphs)
-  if owned.arrangedGlyphs.len > 0:
+  if owned.arrangedGlyphs.len > 0 and
+      (owned.positions.len > 0 or owned.selectionRects.len > 0):
     # ArrangedGlyph already owns both geometry values. Frozen layouts use it.
     owned.positions = @[]
     owned.selectionRects = @[]
-  else:
-    owned.positions = copiedSequence(owned.positions)
-    owned.selectionRects = copiedSequence(owned.selectionRects)
-  let sameText = owned.sourceRunes.sameUtf8Runes(owned.runes)
-  owned.sourceRunes = owned.sourceRunes.copyUtf8Runes()
-  if sameText:
-    owned.runes = owned.sourceRunes
-  else:
-    owned.runes = owned.runes.copyUtf8Runes()
   newConstPtr(unsafeIsolate(move owned))
 
 func glyphCount*(arrangement: GlyphArrangement): int
@@ -415,14 +500,16 @@ proc glyphArrangementView*(
     result.runes = owner[].runes[glyphRange]
     result.positions = owner[].positions[glyphRange]
     result.selectionRects = owner[].selectionRects[glyphRange]
-  for spanIndex, span in owner[].spans:
+  # Index the spans: iterating a boxed field copies it.
+  for spanIndex in 0 ..< owner[].spans.len:
+    let span = owner[].spans[spanIndex]
     let first = max(span.a, glyphRange.a)
     let last = min(span.b, glyphRange.b)
     if first <= last:
-      result.spans.add first - glyphRange.a .. last - glyphRange.a
-      result.fonts.add owner[].fonts[spanIndex]
+      result.edit().spans.add first - glyphRange.a .. last - glyphRange.a
+      result.edit().fonts.add owner[].fonts[spanIndex]
       if spanIndex < owner[].spanColors.len:
-        result.spanColors.add owner[].spanColors[spanIndex]
+        result.edit().spanColors.add owner[].spanColors[spanIndex]
 
 proc selectedTextBackend*(): TextBackendKind =
   ## Backend selected for new layouts on the calling thread.
@@ -647,11 +734,13 @@ func glyphRect*(arrangement: GlyphArrangement, glyphIndex: int): Rect =
 
 func glyphFont*(arrangement: GlyphArrangement, glyphIndex: int): GlyphFont =
   ## Returns the font metrics associated with a visual glyph.
-  for fontIndex, span in arrangement.spans:
-    if glyphIndex in span and fontIndex < arrangement.fonts.len:
-      return arrangement.fonts[fontIndex]
-  if arrangement.fonts.len > 0:
-    arrangement.fonts[0]
+  let data = addr arrangement.glyphData()
+  # Index the spans: `for` over a boxed field copies the whole seq per call.
+  for fontIndex in 0 ..< min(data[].spans.len, data[].fonts.len):
+    if glyphIndex in data[].spans[fontIndex]:
+      return data[].fonts[fontIndex]
+  if data[].fonts.len > 0:
+    data[].fonts[0]
   else:
     GlyphFont()
 
@@ -693,14 +782,17 @@ func selectionLineBox(arrangement: GlyphArrangement, line: Slice[int]): Rect =
     result = rect(0, 0, 0, 0)
 
 func lineForGlyph(arrangement: GlyphArrangement, glyphIndex: int): Slice[int] =
-  if arrangement.lines.len > 0:
-    for line in arrangement.lines:
-      if glyphIndex >= line.a and glyphIndex <= line.b:
-        return line
+  let data = addr arrangement.glyphData()
+  for lineIndex in 0 ..< data[].lines.len:
+    let line = data[].lines[lineIndex]
+    if glyphIndex >= line.a and glyphIndex <= line.b:
+      return line
   0 .. arrangement.glyphCount() - 1
 
 func lineIndexForGlyph(arrangement: GlyphArrangement, glyphIndex: int): int =
-  for lineIndex, line in arrangement.lines:
+  let data = addr arrangement.glyphData()
+  for lineIndex in 0 ..< data[].lines.len:
+    let line = data[].lines[lineIndex]
     if glyphIndex >= line.a and glyphIndex <= line.b:
       return lineIndex
   0
@@ -726,8 +818,10 @@ func lineGlyphRanges*(arrangement: GlyphArrangement): seq[Slice[int]] =
     result.add 0 .. count - 1
     return
 
-  for rawLine in arrangement.lines:
-    let line = arrangement.normalizedGlyphLine(rawLine)
+  let data = addr arrangement.glyphData()
+  result = newSeqOfCap[Slice[int]](data[].lines.len)
+  for lineIndex in 0 ..< data[].lines.len:
+    let line = arrangement.normalizedGlyphLine(data[].lines[lineIndex])
     if line.a <= line.b:
       result.add line
 
@@ -932,9 +1026,9 @@ func selectionBandsForRange(
     return
 
   if arrangement.lines.len > 0:
-    for line in arrangement.lines:
+    for lineIndex in 0 ..< arrangement.lines.len:
       arrangement.addSelectionBandsForLine(
-        line, selectionStart, selectionEnd, sourceKind, result
+        arrangement.lines[lineIndex], selectionStart, selectionEnd, sourceKind, result
       )
   else:
     arrangement.addSelectionBandsForLine(

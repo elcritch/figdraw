@@ -218,16 +218,16 @@ proc typesetWithSource(
     if glyph.rune.isLayoutControl:
       glyph.isWhitespace = true
 
-  result = GlyphArrangement(
-    contentHash: block:
+  result = initGlyphArrangement(
+    contentHash = block:
       var h = Hash(0)
       h = h !& getContentHash(box.wh, uiSpans, hAlign, vAlign, minContent, wrap)
       h = h !& hash(scale)
       !$h,
-    spans: spans,
-    fonts: glyphFonts,
-    spanColors: spanColors,
-    textLayout: FigTextLayout(
+    spans = spans,
+    fonts = glyphFonts,
+    spanColors = spanColors,
+    textLayout = FigTextLayout(
       lines: lines,
       sourceRunes: displayRunes,
       arrangedGlyphs: arranged,
@@ -242,7 +242,7 @@ proc typesetWithSource(
   result.maxSize = content.maxSize
   result.bounding = content.bounding
   if minContent:
-    result.minSize.y = max(result.minSize.y, result.bounding.h)
+    result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
 
   if rasterize:
     result.generateGlyphImages()
@@ -256,7 +256,9 @@ proc typeset*(
     wrap: bool,
     rasterize: bool,
 ): GlyphArrangement =
-  typesetWithSource(box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, nil)
+  typesetWithSource(
+    box, uiSpans, hAlign, vAlign, minContent, wrap, rasterize, Utf8Runes()
+  )
 
 proc typesetSourceSpans*(
     box: Rect,

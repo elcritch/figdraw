@@ -108,9 +108,12 @@ type
     position: int
 
   RenderFragment {.acyclic.} = ref object
-    # Owns descendant fragments only. Parent attachments are temporary values;
-    # moveFragment rejects attachment beneath this fragment or a descendant.
+    # Owns descendant fragments only. `parentFragment` is a non-owning back
+    # link, valid only while `attached`; moveFragment rejects attachment
+    # beneath this fragment or a descendant, so the owning edges stay acyclic.
     id: uint64
+    parentFragment {.cursor.}: RenderFragment
+      ## Fragment whose entries hold this fragment's edge; nil for base layers.
     list: RenderList
     entries: RenderEntries
     zlevel: ZLevel
@@ -443,60 +446,57 @@ proc detachFragment(fragment: RenderFragment) =
     return
   fragment.entries.detachFragments()
   fragment.attached = false
+  fragment.parentFragment = nil
   fragment.generation.advance()
   fragment.nodeGeneration.advance()
 
-proc containsFragment(entries: RenderEntries, target: RenderFragment): bool =
-  for entry in entries.rootEntries:
-    if entry.kind == rckFragment:
-      if entry.fragment == target or entry.fragment.entries.containsFragment(target):
-        return true
-  for _, children in entries.childEntries:
-    for entry in children:
-      if entry.kind == rckFragment:
-        if entry.fragment == target or entry.fragment.entries.containsFragment(target):
-          return true
-
-proc findFragmentAttachment(
+proc findLocalAttachment(
     entries: RenderEntries,
     zlevel: ZLevel,
     owner: RenderFragment,
     target: RenderFragment,
     attachment: var FragmentAttachment,
 ): bool =
+  ## Searches one owner's edges, without descending into nested fragments.
   for position, entry in entries.rootEntries:
-    if entry.kind == rckFragment:
-      if entry.fragment == target:
-        attachment = FragmentAttachment(
-          zlevel: zlevel, owner: owner, parent: (-1).FigIdx, position: position
-        )
-        return true
-      if entry.fragment.entries.findFragmentAttachment(
-        zlevel, entry.fragment, target, attachment
-      ):
-        return true
-
+    if entry.kind == rckFragment and entry.fragment == target:
+      attachment = FragmentAttachment(
+        zlevel: zlevel, owner: owner, parent: (-1).FigIdx, position: position
+      )
+      return true
   for parent, children in entries.childEntries:
     for position, entry in children:
-      if entry.kind == rckFragment:
-        if entry.fragment == target:
-          attachment = FragmentAttachment(
-            zlevel: zlevel, owner: owner, parent: parent.FigIdx, position: position
-          )
-          return true
-        if entry.fragment.entries.findFragmentAttachment(
-          zlevel, entry.fragment, target, attachment
-        ):
-          return true
+      if entry.kind == rckFragment and entry.fragment == target:
+        attachment = FragmentAttachment(
+          zlevel: zlevel, owner: owner, parent: parent.FigIdx, position: position
+        )
+        return true
 
 proc findFragmentAttachment(
     fragments: RenderFragments,
     target: RenderFragment,
     attachment: var FragmentAttachment,
 ): bool =
-  for zlevel, entries in fragments.layerEntries:
-    if entries.findFragmentAttachment(zlevel, nil, target, attachment):
+  ## Locates `target`'s edge through its parent link. Cost is O(edges of the
+  ## owning fragment or base layer) instead of a search of the whole graph.
+  if not target.attached:
+    return false
+  let owner {.cursor.} = target.parentFragment
+  if owner.isNil:
+    if target.zlevel notin fragments.layerEntries:
+      return false
+    return fragments.layerEntries[target.zlevel].findLocalAttachment(
+      target.zlevel, nil, target, attachment
+    )
+  owner.entries.findLocalAttachment(target.zlevel, owner, target, attachment)
+
+proc isWithin(fragment, ancestor: RenderFragment): bool =
+  ## True when `fragment` is `ancestor` or attached beneath it. O(depth).
+  var current {.cursor.} = fragment
+  while not current.isNil:
+    if current == ancestor:
       return true
+    current = current.parentFragment
 
 func sameSequence(a, b: FragmentAttachment): bool =
   a.zlevel == b.zlevel and a.owner == b.owner and a.parent == b.parent
@@ -532,6 +532,7 @@ proc insertEntry(
     fragments: RenderFragments, attachment: FragmentAttachment, fragment: RenderFragment
 ) =
   let entry = fragment.fragmentChild()
+  fragment.parentFragment = attachment.owner
   if attachment.owner.isNil:
     if attachment.parent.int < 0:
       fragments.layerEntries[attachment.zlevel].rootEntries.insert(
@@ -539,14 +540,14 @@ proc insertEntry(
       )
     else:
       fragments.layerEntries[attachment.zlevel].childEntries
-      .mgetOrPut(attachment.parent.entryKey(), @[])
-      .insert(entry, attachment.position)
+        .mgetOrPut(attachment.parent.entryKey(), @[])
+        .insert(entry, attachment.position)
   elif attachment.parent.int < 0:
     attachment.owner.entries.rootEntries.insert(entry, attachment.position)
   else:
     attachment.owner.entries.childEntries
-    .mgetOrPut(attachment.parent.entryKey(), @[])
-    .insert(entry, attachment.position)
+      .mgetOrPut(attachment.parent.entryKey(), @[])
+      .insert(entry, attachment.position)
 
 proc moveFragmentTo(
     fragments: RenderFragments,
@@ -740,19 +741,39 @@ iterator roots*(fragments: RenderFragments, lvl: ZLevel): RenderCursor =
     for cursor in fragments.expandEntry(lvl, nil, entry):
       yield cursor
 
-iterator children*(fragments: RenderFragments, parent: RenderCursor): RenderCursor =
-  fragments.requireCursor(parent)
+proc childEntryAt(
+    fragments: RenderFragments, parent: RenderCursor, idx: int, child: var RenderChild
+): bool =
+  ## Reads one edge of `parent` without holding pointers into the edge tables.
   if parent.fragment.isNil:
-    let entries = fragments.layerEntries[parent.zlevel]
-    for entry in entries.childEntries.getOrDefault(parent.index.entryKey()):
-      for cursor in fragments.expandEntry(parent.zlevel, nil, entry):
-        yield cursor
+    if parent.zlevel notin fragments.layerEntries:
+      return false
+    fragments.layerEntries[parent.zlevel].childEntries.withValue(
+      parent.index.entryKey(), children
+    ):
+      if idx < children[].len:
+        child = children[][idx]
+        return true
   else:
     parent.fragment.list.ensureEntries(parent.fragment.entries)
-    let entries = parent.fragment.entries
-    for entry in entries.childEntries.getOrDefault(parent.index.entryKey()):
-      for cursor in fragments.expandEntry(parent.zlevel, parent.fragment, entry):
-        yield cursor
+    parent.fragment.entries.childEntries.withValue(parent.index.entryKey(), children):
+      if idx < children[].len:
+        child = children[][idx]
+        return true
+  false
+
+iterator children*(fragments: RenderFragments, parent: RenderCursor): RenderCursor =
+  fragments.requireCursor(parent)
+  # Look the edge up again for each child instead of copying the edge list or
+  # borrowing it across `yield`: the loop body may insert into the edge tables,
+  # which can rehash them. Edges changed during the loop may be skipped or seen.
+  var
+    idx = 0
+    child: RenderChild
+  while fragments.childEntryAt(parent, idx, child):
+    for cursor in fragments.expandEntry(parent.zlevel, parent.fragment, child):
+      yield cursor
+    inc idx
 
 proc fragmentRoots*(
     fragments: RenderFragments, handle: RenderFragmentHandle
@@ -977,6 +998,7 @@ proc attachChildFragment*(
   fragments.requireCursor(parent)
 
   let fragment = fragments.newFragment(parent.zlevel, move contents)
+  fragment.parentFragment = parent.fragment
   if parent.fragment.isNil:
     let children = fragments.layerEntries[parent.zlevel].childEntries.mgetOrPut(
       parent.index.entryKey(), @[]
@@ -1085,10 +1107,7 @@ proc moveFragment*(
   fragments.requireCursor(parent)
   if handle.fragment.zlevel != parent.zlevel:
     raise newException(RenderFragmentError, "cannot move a fragment between layers")
-  if not parent.fragment.isNil and (
-    parent.fragment == handle.fragment or
-    handle.fragment.entries.containsFragment(parent.fragment)
-  ):
+  if parent.fragment.isWithin(handle.fragment):
     raise newException(RenderFragmentError, "cannot move a fragment beneath itself")
 
   fragments.moveFragmentTo(
@@ -1214,35 +1233,14 @@ proc reorderRootFragments*(
     fragments.layerEntries[zlevel].rootEntries, zlevel, ordered
   )
 
-proc removeFragmentEdge(entries: var RenderEntries, target: RenderFragment): bool =
-  for idx, entry in entries.rootEntries:
-    if entry.kind == rckFragment and entry.fragment == target:
-      entries.rootEntries.delete(idx)
-      return true
-
-  for _, children in entries.childEntries.mpairs:
-    for idx, entry in children:
-      if entry.kind == rckFragment and entry.fragment == target:
-        children.delete(idx)
-        return true
-
-  for entry in entries.rootEntries:
-    if entry.kind == rckFragment and entry.fragment.entries.removeFragmentEdge(target):
-      return true
-  for _, children in entries.childEntries.mpairs:
-    for entry in children:
-      if entry.kind == rckFragment and entry.fragment.entries.removeFragmentEdge(target):
-        return true
-
 proc removeFragment*(fragments: RenderFragments, handle: RenderFragmentHandle) =
+  ## Detaches a fragment and its nested fragments. Cost is O(edges of the
+  ## fragment's owner), found through its parent link.
   fragments.requireHandle(handle)
-  var removed = false
-  for _, entries in fragments.layerEntries.mpairs:
-    if entries.removeFragmentEdge(handle.fragment):
-      removed = true
-      break
-  if not removed:
+  var attachment: FragmentAttachment
+  if not fragments.findFragmentAttachment(handle.fragment, attachment):
     raise newException(RenderFragmentError, "fragment attachment is missing")
+  fragments.deleteEntry(attachment)
   handle.fragment.detachFragment()
 
 proc insertChildren*(
@@ -1311,9 +1309,9 @@ proc appendMaterializedNode(
   node.childCount = 0
   var materialized: FigIdx
   if parent.int < 0:
-    materialized = list.addRoot(node)
+    materialized = list.addRoot(move node)
   else:
-    materialized = list.addChild(parent, node)
+    materialized = list.addChild(parent, move node)
 
   let key = index.entryKey()
   if key in entries[].childEntries:

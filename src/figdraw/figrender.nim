@@ -410,10 +410,13 @@ proc drawTextDecoration(
 proc renderTextDecorations(
     ctx: BackendContext, arrangement: GlyphArrangement
 ) {.forbids: [AppMainThreadEff].} =
-  for spanIndex, span in arrangement.spans:
+  # Index the boxed fields: `for` over one copies the whole seq.
+  for spanIndex in 0 ..< arrangement.spans.len:
     if spanIndex >= arrangement.fonts.len:
       break
-    let font = arrangement.fonts[spanIndex]
+    let
+      span = arrangement.spans[spanIndex]
+      font = arrangement.fonts[spanIndex]
     if font.underline or font.strikethrough:
       let color =
         if spanIndex < arrangement.spanColors.len:
@@ -421,8 +424,9 @@ proc renderTextDecorations(
         else:
           fill(rgba(0, 0, 0, 255))
       let thickness = max(round(font.size / 16.0'f32), 1.0'f32)
-      for line in arrangement.lines:
+      for lineIndex in 0 ..< arrangement.lines.len:
         let
+          line = arrangement.lines[lineIndex]
           start = max(span.a, line.a)
           stop = min(span.b, line.b)
         if start <= stop:

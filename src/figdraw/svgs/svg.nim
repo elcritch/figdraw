@@ -185,7 +185,7 @@ proc addSvgMtsdfLayers(
         list.svgTransformNode(currentParent, target, svg.size, svgLayer.transform)
       var layout = svgLayer.textLayout
       if paintOverride.enabled:
-        for color in layout.spanColors.mitems:
+        for color in layout.edit().spanColors.mitems:
           color = fillValue
         layout.contentHash = !$(layout.contentHash !& hash(fillValue))
       result = list.addSvgNode(

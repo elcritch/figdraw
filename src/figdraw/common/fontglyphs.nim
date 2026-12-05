@@ -206,7 +206,9 @@ iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
   let arrangedGlyphCount = arrangement.glyphCount()
 
   block:
-    for i, span in arrangement.spans:
+    # Index the spans: `for` over a boxed field copies the whole seq.
+    for i in 0 ..< arrangement.spans.len:
+      let span = arrangement.spans[i]
       if span.a > span.b:
         continue
       if idx < span.a:
@@ -362,16 +364,16 @@ proc convertArrangementImpl(
   if not sourceRunes.isNil:
     arrangedGlyphs.mapPixieSourceRanges(sourceRunes, sourceRuns)
 
-  result = GlyphArrangement(
-    contentHash: block:
+  result = initGlyphArrangement(
+    contentHash = block:
       var h = Hash(0)
       h = h !& getContentHash(box.wh, uiSpans, hAlign, vAlign, minContent, wrap)
       h = h !& hash(figUiScale())
       !$h,
-    spans: spanSlices,
-    fonts: visibleFonts,
-    spanColors: visibleColors,
-    textLayout: FigTextLayout(
+    spans = spanSlices,
+    fonts = visibleFonts,
+    spanColors = visibleColors,
+    textLayout = FigTextLayout(
       lines: lines,
       sourceRunes: (if sourceRunes.isNil: displayRunes else: sourceRunes),
       arrangedGlyphs: arrangedGlyphs,
@@ -392,7 +394,7 @@ proc convertArrangement*(
     wrap = false,
 ): GlyphArrangement =
   convertArrangementImpl(
-    arrangement, box, uiSpans, hAlign, vAlign, gfonts, minContent, wrap, nil, []
+    arrangement, box, uiSpans, hAlign, vAlign, gfonts, minContent, wrap, Utf8Runes(), []
   )
 
 proc convertArrangementWithSource*(

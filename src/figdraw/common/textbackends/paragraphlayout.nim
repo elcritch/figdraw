@@ -34,7 +34,7 @@ type
     covered: bool
     visualKey: float64 ## Original visual position; orders a line for display.
 
-proc decompose*(arrangement: GlyphArrangement): seq[GlyphRecord] =
+proc decompose*(arrangement: GlyphArrangementData): seq[GlyphRecord] =
   result = newSeq[GlyphRecord](arrangement.arrangedGlyphs.len)
   for index, glyph in arrangement.arrangedGlyphs:
     result[index].glyph = glyph
@@ -47,7 +47,12 @@ proc decompose*(arrangement: GlyphArrangement): seq[GlyphRecord] =
         result[glyphIndex].color = arrangement.spanColors[spanIndex]
         result[glyphIndex].covered = true
 
-proc recompose*(arrangement: var GlyphArrangement, records: openArray[GlyphRecord]) =
+proc decompose*(arrangement: GlyphArrangement): seq[GlyphRecord] =
+  arrangement.glyphData().decompose()
+
+proc recompose*(
+    arrangement: var GlyphArrangementData, records: openArray[GlyphRecord]
+) =
   ## Rebuilds glyph arrays, merged spans, and display runes from records.
   arrangement.arrangedGlyphs.setLen(records.len)
   arrangement.positions.setLen(records.len)
@@ -72,6 +77,9 @@ proc recompose*(arrangement: var GlyphArrangement, records: openArray[GlyphRecor
       arrangement.fonts.add record.font
       arrangement.spanColors.add record.color
   arrangement.runes = initArrangementRunes(display)
+
+proc recompose*(arrangement: var GlyphArrangement, records: openArray[GlyphRecord]) =
+  arrangement.edit().recompose(records)
 
 proc withHyphen*(
     base: GlyphRecord, hyphen: HyphenGlyph, rect: Rect, visualKey: float64
@@ -99,9 +107,12 @@ proc withHyphen*(
   result.selection = result.glyph.rect
   result.visualKey = visualKey
 
-proc fallbackLineHeight*(arrangement: GlyphArrangement): float32 =
+proc fallbackLineHeight*(arrangement: GlyphArrangementData): float32 =
   for font in arrangement.fonts:
     result = max(result, font.lineHeight)
+
+proc fallbackLineHeight*(arrangement: GlyphArrangement): float32 =
+  arrangement.glyphData().fallbackLineHeight()
 
 proc breakParagraphLines*(
     arrangement: var GlyphArrangement,
@@ -121,6 +132,7 @@ proc breakParagraphLines*(
     if lookup.found:
       result = lookup.patterns[].hyphenationPoints(word)
 
+  # Lay out on the unshared storage so the generic layout can write fields.
   sharedParagraph.breakParagraphLines(
-    arrangement, paragraphs, breakAfter, boxWidth, wrap, resolver, points
+    arrangement.edit(), paragraphs, breakAfter, boxWidth, wrap, resolver, points
   )

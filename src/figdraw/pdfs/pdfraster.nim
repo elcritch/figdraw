@@ -313,7 +313,7 @@ proc positionGlyphs(
   var left, right: float32
   var contentHash = layout.contentHash
   var shapedOrigins: Table[int, float32]
-  for index, glyph in layout.arrangedGlyphs.mpairs:
+  for index, glyph in layout.edit().arrangedGlyphs.mpairs:
     let sourceByte = glyph.source.byteStart.uint64
     if sourceByte >= origins.len.uint64:
       raise newException(PdfError, "PDF glyph source is outside the decoded text")
@@ -326,13 +326,13 @@ proc positionGlyphs(
     if shift != 0:
       glyph.pos.x += shift
       glyph.rect.x += shift
-      layout.positions[index].x += shift
-      layout.selectionRects[index].x += shift
+      layout.edit().positions[index].x += shift
+      layout.edit().selectionRects[index].x += shift
       contentHash = contentHash !& hash(shift)
     left = min(left, glyph.rect.x)
     right = max(right, glyph.rect.x + glyph.rect.w)
-  layout.bounding.x = left
-  layout.bounding.w = right - left
+  layout.edit().bounding.x = left
+  layout.edit().bounding.w = right - left
   if contentHash != layout.contentHash:
     layout.contentHash = !$contentHash
 
@@ -416,7 +416,8 @@ proc showText(
   if layout.arrangedGlyphs.len == 0:
     return
   page.output.fonts[font.fontId] = font
-  for glyphFont in layout.fonts:
+  for fontIndex in 0 ..< layout.fonts.len:
+    let glyphFont = layout.fonts[fontIndex]
     if glyphFont.fontId notin page.output.fonts:
       page.output.fonts[glyphFont.fontId] = fontRef(getFigFont(glyphFont.fontId))
 
