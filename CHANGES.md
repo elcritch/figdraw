@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.52.0
+
+- Subpixel text positioning snaps glyphs to device pixels instead of to the
+  text box's local coordinates. Text boxes at fractional positions, such as
+  right-aligned labels, used to draw every glyph between pixels and blur it.
+  Glyphs now also snap to the nearest device row. Standard positioning is
+  unchanged.
+- Breaking for custom backends: `BackendContext` gains a `transformPoint`
+  method, which maps a point through the current transform. Its default
+  raises, so backends that render text with subpixel positioning must
+  implement it. The OpenGL, Vulkan, Metal and software contexts do.
+
 ## 0.51.0
 
 - Share heavy `Fig` payloads instead of deep-copying them. `GlyphArrangement`

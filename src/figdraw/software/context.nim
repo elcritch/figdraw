@@ -306,6 +306,9 @@ method scale*(ctx: SoftwareContext, s: Vec2) =
 method scale*(ctx: SoftwareContext, s: float32) =
   ctx.scale(vec2(s, s))
 
+method transformPoint*(ctx: SoftwareContext, point: Vec2): Vec2 =
+  ctx.transform * point
+
 method saveTransform*(ctx: SoftwareContext) =
   ctx.transforms.add(ctx.transform)
 

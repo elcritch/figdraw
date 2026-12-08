@@ -688,6 +688,10 @@ method restoreTransform*(impl: BackendContext) {.base.} =
 method transformMirrorsY*(impl: BackendContext): bool {.base.} =
   false
 
+method transformPoint*(impl: BackendContext, point: Vec2): Vec2 {.base.} =
+  ## Map `point` through the current transform into device pixels.
+  raise newException(ValueError, "Backend transformPoint unavailable")
+
 method readPixels*(impl: BackendContext, frame: Rect, readFront: bool): Image {.base.} =
   raise newException(ValueError, "Backend readPixels unavailable")
 
