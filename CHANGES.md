@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Subpixel text positioning snaps glyphs to device pixels instead of to the
+  text box's local coordinates. Text boxes at fractional positions, such as
+  right-aligned labels, used to draw every glyph between pixels and blur it.
+  Glyphs now also snap to the nearest device row. Standard positioning is
+  unchanged. Backends implement the new `transformPoint` method, which maps a
+  point through the current transform.
+
 ## 0.51.0
 
 - Share heavy `Fig` payloads instead of deep-copying them. `GlyphArrangement`

@@ -458,6 +458,39 @@ proc renderTextDecorations(
                 color,
               )
 
+type DeviceGlyphSnap = object
+  ## Maps text-local glyph positions to device pixels for snapping.
+  aligned: bool ## The transform only scales and translates.
+  origin: Vec2
+  scale: Vec2
+
+proc deviceGlyphSnap(ctx: BackendContext): DeviceGlyphSnap =
+  let
+    origin = ctx.transformPoint(vec2(0.0'f32, 0.0'f32))
+    xAxis = ctx.transformPoint(vec2(1.0'f32, 0.0'f32)) - origin
+    yAxis = ctx.transformPoint(vec2(0.0'f32, 1.0'f32)) - origin
+  result.origin = origin
+  result.scale = vec2(xAxis.x, yAxis.y)
+  result.aligned =
+    abs(xAxis.y) < 1e-4'f32 and abs(yAxis.x) < 1e-4'f32 and xAxis.x > 1e-4'f32 and
+    abs(yAxis.y) > 1e-4'f32
+
+proc snapGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2): float32 =
+  ## Move `glyphPos` to the device pixel left of it and to the nearest device
+  ## row, returning the horizontal remainder in glyph image pixels.
+  if not snap.aligned:
+    # Rotated or skewed text has no pixel grid to snap to; keep the
+    # text-local snapping.
+    let snappedX = floor(glyphPos.x)
+    result = glyphPos.x - snappedX
+    glyphPos.x = snappedX
+  else:
+    let device = snap.origin + glyphPos * snap.scale
+    result = (device.x - floor(device.x)) / snap.scale.x
+    glyphPos.x -= result
+    glyphPos.y += (round(device.y) - device.y) / snap.scale.y
+  result = max(0.0'f32, min(result, 0.999'f32))
+
 proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} =
   ## Render characters (glyphs)
   let
@@ -497,6 +530,14 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
 
     ctx.renderTextDecorations(node.textLayout)
 
+    # Snap glyphs in device pixels, not text-box coordinates: a text box at a
+    # fractional position would otherwise leave every glyph between pixels.
+    let snap =
+      if subpixelPositioning:
+        ctx.deviceGlyphSnap()
+      else:
+        DeviceGlyphSnap()
+
     for glyph in node.textLayout.glyphs():
       if glyph.isWhitespace:
         continue
@@ -506,9 +547,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         subpixelShift = 0.0'f32
         subpixelVariant = 0
       if subpixelPositioning:
-        let snappedX = floor(glyphPos.x)
-        let fractionalX = max(0.0'f32, min(glyphPos.x - snappedX, 0.999'f32))
-        glyphPos.x = snappedX
+        let fractionalX = snap.snapGlyph(glyphPos)
         if glyphVariantSubpixelPositioning:
           subpixelVariant = toGlyphVariantSubpixelStep(fractionalX)
         else:

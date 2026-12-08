@@ -4357,6 +4357,9 @@ method restoreTransform*(ctx: VulkanContext) =
   if ctx.mats.len > 0:
     ctx.mat = ctx.mats.pop()
 
+method transformPoint*(ctx: VulkanContext, point: Vec2): Vec2 =
+  (ctx.mat * vec3(point.x, point.y, 0.0'f32)).xy
+
 method transformMirrorsY*(ctx: VulkanContext): bool =
   let origin = (ctx.mat * vec3(0.0'f32, 0.0'f32, 1.0'f32)).xy
   let xAxis = (ctx.mat * vec3(1.0'f32, 0.0'f32, 1.0'f32)).xy - origin
