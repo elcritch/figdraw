@@ -73,9 +73,11 @@ proc edgeEnergy(img: Image, x0, y0: int): int =
       result += abs(img[x + 1, y].luma - img[x, y].luma)
 
 proc subpixelPositioningSupported(): bool =
-  ## Metal and the software renderer ignore subpixel positioning.
-  when PreferredBackendKind == rbMetal:
-    runtimeForceOpenGlRequested()
+  ## Metal and the software renderer ignore subpixel positioning. Metal builds
+  ## render through `renderAndScreenshotOnce`'s offscreen Metal renderer even
+  ## when OpenGL is forced, so they never exercise snapping here.
+  when UseMetalBackend:
+    false
   else:
     PreferredBackendKind != rbSoftware
 
