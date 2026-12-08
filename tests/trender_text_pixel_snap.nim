@@ -5,6 +5,7 @@ import pkg/pixie
 
 import figdraw/commons
 import figdraw/fignodes
+import figdraw/figrender
 import figdraw/common/fontutils
 import figdraw/common/typefaces
 
@@ -71,6 +72,13 @@ proc edgeEnergy(img: Image, x0, y0: int): int =
     for x in x0 ..< x0 + RegionW - 1:
       result += abs(img[x + 1, y].luma - img[x, y].luma)
 
+proc subpixelPositioningSupported(): bool =
+  ## Metal and the software renderer ignore subpixel positioning.
+  when PreferredBackendKind == rbMetal:
+    runtimeForceOpenGlRequested()
+  else:
+    PreferredBackendKind != rbSoftware
+
 suite "text pixel snapping":
   setup:
     setFigUiScale(1.0'f32)
@@ -82,6 +90,9 @@ suite "text pixel snapping":
 
   test "subpixel glyphs snap text boxes at fractional rows to device rows":
     block render:
+      if not subpixelPositioningSupported():
+        skip()
+        break render
       var aligned, fractional: Image
       try:
         aligned = renderAt(vec2(10.0, 20.0), "text_snap_row_aligned.png")
@@ -93,6 +104,9 @@ suite "text pixel snapping":
 
   test "subpixel glyphs stay sharp in text boxes at fractional columns":
     block render:
+      if not subpixelPositioningSupported():
+        skip()
+        break render
       var aligned, fractional: Image
       try:
         aligned = renderAt(vec2(10.0, 20.0), "text_snap_column_aligned.png")
