@@ -129,6 +129,25 @@ type
     elementCount*: Natural
     size*: Vec2
 
+  PreparedSvgImage = object
+    layer: int
+    name: string
+    pixels, tintPixels: Image
+
+  PreparedSvgText = object
+    beforeLayer: int
+    element: ParsedSvgElement
+
+  PreparedSvgMtsdfResource* = object
+    ## CPU-side SVG layers and pixels. Contains no registered image or font handles.
+    resource: SvgMtsdfResource
+    images: seq[PreparedSvgImage]
+    texts: seq[PreparedSvgText]
+
+proc size*(prepared: PreparedSvgMtsdfResource): Vec2 =
+  ## The document size before the resource is installed on its owner thread.
+  prepared.resource.size
+
 proc fieldDimensions(
     width, height: float32, longEdge, minimumShortEdge: Positive
 ): tuple[width, height: int] =
@@ -193,6 +212,7 @@ proc toAffine(value: SvgAffine): SvgAffineTransform =
   )
 
 proc newMtsdfLayer(
+    prepared: var PreparedSvgMtsdfResource,
     path: Path,
     windingRule: WindingRule,
     paint: Color,
@@ -203,12 +223,13 @@ proc newMtsdfLayer(
 ): SvgLayer =
   let field =
     generateSvgField(path, windingRule, documentScale, pixelRange, adaptive = adaptive)
+  prepared.images.add PreparedSvgImage(
+    layer: prepared.resource.layers.len,
+    name: layerName(name, imageIndex, imageCount),
+    pixels: field.image,
+  )
   SvgLayer(
-    kind: slkMtsdfFill,
-    paint: paint,
-    image: imageRef(imgId(layerName(name, imageIndex, imageCount)), field.image),
-    frame: field.frame,
-    pixelRange: field.pixelRange,
+    kind: slkMtsdfFill, paint: paint, frame: field.frame, pixelRange: field.pixelRange
   )
 
 proc matrix(value: SvgAffine): Mat3 =
@@ -354,6 +375,7 @@ proc meshCoverage*(
   (entry.image, entry.frame)
 
 proc rasterPathLayer(
+    prepared: var PreparedSvgMtsdfResource,
     path: Path,
     windingRule: WindingRule,
     paint: Color,
@@ -371,11 +393,14 @@ proc rasterPathLayer(
   let tint = newImage(width, height)
   image.fillPath(path, paint, transform, windingRule)
   tint.fillPath(path, color(1, 1, 1, paint.a), transform, windingRule)
-  let key = layerName(name, imageIndex, imageCount)
+  prepared.images.add PreparedSvgImage(
+    layer: prepared.resource.layers.len,
+    name: layerName(name, imageIndex, imageCount),
+    pixels: image,
+    tintPixels: tint,
+  )
   SvgLayer(
     kind: slkRasterGroup,
-    rasterImage: imageRef(imgId(key), image),
-    tintImage: imageRef(imgId(key & ":tint"), tint),
     rasterFrame: rect(
       origin.x / documentScale,
       origin.y / documentScale,
@@ -452,7 +477,7 @@ proc addSvgText(
     textBounds: rect(0, 0, width / scaleX, height),
   )
 
-proc newSvgMtsdfResource*(
+proc prepareSvgMtsdfResource*(
     svgData: string,
     name = "",
     longEdge: Positive = DefaultSvgMtsdfLongEdge,
@@ -460,37 +485,24 @@ proc newSvgMtsdfResource*(
     pixelRange = DefaultSvgMtsdfPixelRange,
     adaptive = true,
     renderMode = srmMtsdf,
-    resolveFont: SvgFontResolver = nil,
-): SvgMtsdfResource =
-  ## Parses an SVG into ordered FigDraw vector strokes and MTSDF fill layers.
-  ##
-  ## Circles, ellipses, rectangles and independent stroke segments use native
-  ## drawables. Opaque connected strokes use meshes; translucent strokes and
-  ## complex fills use MTSDF images.
-  ## `adaptive` increases the base field scale by up to 4x for narrow paths,
-  ## trading bounded extra texture memory and load time for finer details.
-  ## `srmRaster` caches ordinary fills and strokes as cropped RGBA images at
-  ## `longEdge` document resolution; changing display size does not rerasterize.
-  ## Opacity groups retain vector children and composite on the selected backend.
-  ## Gradients, clip paths and masks use cached RGBA images.
-  ## With `resolveFont`, plain `<text>` elements use FigDraw's normal glyph layout.
-  ## Text supports solid fills, single positions, anchors, and `textLength`.
-  ## Keep the resource alive while rendering its nodes, as with `ImageRef`.
-  ## Image handles belong to the creating thread; transfer IDs across threads.
-  ## `name` selects a cache identity; use distinct names for distinct resources.
-  ## Invalid or unsupported documents raise `SvgMtsdfError`.
+): PreparedSvgMtsdfResource {.gcsafe.} =
+  ## Parses and prepares geometry and image pixels without thread-owned handles.
+  ## Move the result to the drawing thread and call installSvgMtsdfResource there.
   if pixelRange <= 0.0 or classify(pixelRange) in {fcNan, fcInf, fcNegInf}:
     raiseSvgMtsdfError("SVG MTSDF pixel range must be finite and positive")
 
   try:
     let parsed = parseSvgDocument(svgData)
-    result.size = parsed.viewportSize
-    let dimensions =
-      fieldDimensions(result.size.x, result.size.y, longEdge, minimumShortEdge)
+    result.resource.size = parsed.viewportSize
+    let dimensions = fieldDimensions(
+      result.resource.size.x, result.resource.size.y, longEdge, minimumShortEdge
+    )
     let usableWidth = dimensions.width.float64 - pixelRange
     let usableHeight = dimensions.height.float64 - pixelRange
-    let documentScale =
-      min(usableWidth / result.size.x.float64, usableHeight / result.size.y.float64)
+    let documentScale = min(
+      usableWidth / result.resource.size.x.float64,
+      usableHeight / result.resource.size.y.float64,
+    )
     let resourceName =
       if name.len > 0:
         "figdraw.svg:" & name
@@ -507,14 +519,14 @@ proc newSvgMtsdfResource*(
         if group.clipPathIds.len > 0 or group.maskIds.len > 0:
           rasterStart = groupIndex
           break
-        result.layers.add SvgLayer(kind: slkGroupStart, groupOpacity: group.opacity)
-      let firstLayer = result.layers.len
+        result.resource.layers.add SvgLayer(
+          kind: slkGroupStart, groupOpacity: group.opacity
+        )
+      let firstLayer = result.resource.layers.len
       if element.kind == sekText and rasterStart < 0:
-        result.addSvgText(element, resolveFont)
-        if result.layers.len > firstLayer:
-          inc result.elementCount
+        result.texts.add PreparedSvgText(beforeLayer: firstLayer, element: element)
         for closing in 0 ..< element.compositeGroupEnds:
-          result.layers.add SvgLayer(kind: slkGroupEnd)
+          result.resource.layers.add SvgLayer(kind: slkGroupEnd)
         inc index
       elif rasterStart >= 0 or element.needsRaster():
         var last = index
@@ -539,26 +551,30 @@ proc newSvgMtsdfResource*(
               "SVG text inside a clip path or mask group is unsupported"
             )
         let raster = parsed.rasterizeRange(index, last, skipStarts, keepEnds, longEdge)
-        let key = layerName(resourceName, imageIndex, imageCount)
-        result.layers.add SvgLayer(
-          kind: slkRasterGroup,
-          rasterImage: imageRef(imgId(key), raster.image),
-          tintImage: imageRef(imgId(key & ":tint"), raster.tintImage),
-          rasterFrame: raster.frame,
+        result.images.add PreparedSvgImage(
+          layer: firstLayer,
+          name: layerName(resourceName, imageIndex, imageCount),
+          pixels: raster.image,
+          tintPixels: raster.tintImage,
+        )
+        result.resource.layers.add SvgLayer(
+          kind: slkRasterGroup, rasterFrame: raster.frame
         )
         inc imageIndex
-        result.elementCount += last - index + 1
+        result.resource.elementCount += last - index + 1
         for closing in keepEnds ..< parsed.elements[last].compositeGroupEnds:
-          result.layers.add SvgLayer(kind: slkGroupEnd)
+          result.resource.layers.add SvgLayer(kind: slkGroupEnd)
         index = last + 1
       elif renderMode == srmRaster:
         let rasterScale =
-          min(4096'f32, longEdge.float32) / max(result.size.x, result.size.y)
+          min(4096'f32, longEdge.float32) /
+          max(result.resource.size.x, result.resource.size.y)
         if element.hasFill and element.fillPath.hasArea():
-          result.layers.add rasterPathLayer(
-            element.fillPath, element.fillRule, element.fillColor, resourceName,
+          let layer = rasterPathLayer(
+            result, element.fillPath, element.fillRule, element.fillColor, resourceName,
             imageIndex, imageCount, rasterScale,
           )
+          result.resource.layers.add layer
           inc imageIndex
         if element.hasStroke:
           let outline = strokeOutline(
@@ -572,30 +588,31 @@ proc newSvgMtsdfResource*(
           )
           outline.transform(element.sourceTransform.matrix())
           if outline.hasArea():
-            result.layers.add rasterPathLayer(
-              outline, NonZero, element.strokeColor, resourceName, imageIndex,
+            let layer = rasterPathLayer(
+              result, outline, NonZero, element.strokeColor, resourceName, imageIndex,
               imageCount, rasterScale,
             )
+            result.resource.layers.add layer
             inc imageIndex
-        if result.layers.len > firstLayer:
-          inc result.elementCount
+        if result.resource.layers.len > firstLayer:
+          inc result.resource.elementCount
         for closing in 0 ..< element.compositeGroupEnds:
-          result.layers.add SvgLayer(kind: slkGroupEnd)
+          result.resource.layers.add SvgLayer(kind: slkGroupEnd)
         inc index
       else:
         let plainPrimitive =
           element.kind in {sekCircle, sekEllipse} and element.strokeDashArray.len == 0
         if plainPrimitive:
           if element.kind == sekCircle:
-            result.layers.add primitiveLayer(element, slkCircle)
+            result.resource.layers.add primitiveLayer(element, slkCircle)
           else:
-            result.layers.add primitiveLayer(element, slkEllipse)
+            result.resource.layers.add primitiveLayer(element, slkEllipse)
         else:
           if element.hasFill and element.fillPath.hasArea():
             let squareRectangle =
               element.kind == sekRectangle and 'C' notin $element.strokePath
             if squareRectangle:
-              result.layers.add SvgLayer(
+              result.resource.layers.add SvgLayer(
                 kind: slkRectangle,
                 paint: element.fillColor,
                 transform: element.sourceTransform.toAffine(),
@@ -605,17 +622,19 @@ proc newSvgMtsdfResource*(
             else:
               if documentScale <= 0:
                 raiseSvgMtsdfError("SVG MTSDF dimensions must exceed the pixel range")
-              result.layers.add newMtsdfLayer(
-                element.fillPath, element.fillRule, element.fillColor, resourceName,
-                imageIndex, imageCount, documentScale, pixelRange, adaptive,
+              let layer = newMtsdfLayer(
+                result, element.fillPath, element.fillRule, element.fillColor,
+                resourceName, imageIndex, imageCount, documentScale, pixelRange,
+                adaptive,
               )
+              result.resource.layers.add layer
               inc imageIndex
           if element.hasStroke:
             if element.nativeStroke():
               var segments: seq[SvgPathSegment]
               for segment in element.sourceStrokeSegments:
                 segments.add segment.toSegment()
-              result.layers.add SvgLayer(
+              result.resource.layers.add SvgLayer(
                 kind: slkStrokePath,
                 paint: element.strokeColor,
                 transform: element.sourceTransform.toAffine(),
@@ -655,7 +674,7 @@ proc newSvgMtsdfResource*(
                 if element.strokeColor.a >= 1:
                   let ops = drawableStrokeOutlineOps(outline)
                   outline.transform(element.sourceTransform.matrix())
-                  result.layers.add SvgLayer(
+                  result.resource.layers.add SvgLayer(
                     kind: slkStrokeMesh,
                     paint: element.strokeColor,
                     transform: element.sourceTransform.toAffine(),
@@ -675,21 +694,73 @@ proc newSvgMtsdfResource*(
                     raiseSvgMtsdfError(
                       "SVG MTSDF dimensions must exceed the pixel range"
                     )
-                  result.layers.add newMtsdfLayer(
-                    outline, NonZero, element.strokeColor, resourceName, imageIndex,
-                    imageCount, documentScale, pixelRange, adaptive,
+                  let layer = newMtsdfLayer(
+                    result, outline, NonZero, element.strokeColor, resourceName,
+                    imageIndex, imageCount, documentScale, pixelRange, adaptive,
                   )
+                  result.resource.layers.add layer
                 inc imageIndex
-        if result.layers.len > firstLayer:
-          inc result.elementCount
+        if result.resource.layers.len > firstLayer:
+          inc result.resource.elementCount
         for closing in 0 ..< element.compositeGroupEnds:
-          result.layers.add SvgLayer(kind: slkGroupEnd)
+          result.resource.layers.add SvgLayer(kind: slkGroupEnd)
         inc index
 
+    if result.resource.elementCount == 0 and result.texts.len == 0:
+      raiseSvgMtsdfError("SVG contains no supported visible painted elements")
+  except CatchableError as error:
+    raiseSvgMtsdfError(error.msg)
+
+proc installSvgMtsdfResource*(
+    prepared: sink PreparedSvgMtsdfResource, resolveFont: SvgFontResolver = nil
+): SvgMtsdfResource =
+  ## Registers the pixels and resolves text fonts on the calling thread.
+  try:
+    result = move prepared.resource
+    for image in prepared.images.mitems:
+      let layer = addr result.layers[image.layer]
+      if layer.kind == slkRasterGroup:
+        layer.rasterImage = imageRef(imgId(image.name), move image.pixels)
+        layer.tintImage = imageRef(imgId(image.name & ":tint"), move image.tintPixels)
+      else:
+        layer.image = imageRef(imgId(image.name), move image.pixels)
+
+    if prepared.texts.len > 0:
+      var
+        layers = move result.layers
+        nextLayer = 0
+      for text in prepared.texts:
+        while nextLayer < text.beforeLayer:
+          result.layers.add move layers[nextLayer]
+          inc nextLayer
+        let first = result.layers.len
+        result.addSvgText(text.element, resolveFont)
+        if result.layers.len > first:
+          inc result.elementCount
+      while nextLayer < layers.len:
+        result.layers.add move layers[nextLayer]
+        inc nextLayer
     if result.elementCount == 0:
       raiseSvgMtsdfError("SVG contains no supported visible painted elements")
   except CatchableError as error:
     raiseSvgMtsdfError(error.msg)
+
+proc newSvgMtsdfResource*(
+    svgData: string,
+    name = "",
+    longEdge: Positive = DefaultSvgMtsdfLongEdge,
+    minimumShortEdge: Positive = DefaultSvgMtsdfMinimumShortEdge,
+    pixelRange = DefaultSvgMtsdfPixelRange,
+    adaptive = true,
+    renderMode = srmMtsdf,
+    resolveFont: SvgFontResolver = nil,
+): SvgMtsdfResource =
+  ## Prepares SVG geometry, then creates the managed resources on this thread.
+  ## Keep the returned resource alive while drawing it.
+  prepareSvgMtsdfResource(
+    svgData, name, longEdge, minimumShortEdge, pixelRange, adaptive, renderMode
+  )
+    .installSvgMtsdfResource(resolveFont)
 
 proc newSvgMtsdfResourceFromFile*(
     filePath: string,

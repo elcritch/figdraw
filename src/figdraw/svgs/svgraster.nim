@@ -200,7 +200,7 @@ proc paintFor(
 
 proc rasterizeSvgElements*(
   document: ParsedSvgDocument, first, last: int, longEdge: Positive
-): tuple[image, tintImage: Image, frame: Rect]
+): tuple[image, tintImage: Image, frame: Rect] {.gcsafe.}
 
 proc referenceMask(
     document: ParsedSvgDocument,
@@ -301,7 +301,7 @@ proc groupBounds(
 
 proc rasterizeSvgElements*(
     document: ParsedSvgDocument, first, last: int, longEdge: Positive
-): tuple[image, tintImage: Image, frame: Rect] =
+): tuple[image, tintImage: Image, frame: Rect] {.gcsafe.} =
   try:
     if first < 0 or last >= document.elements.len or first > last:
       raise newException(PixieError, "Invalid SVG element range")

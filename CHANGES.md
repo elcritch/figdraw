@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.53.1
+
+- Prepare SVG geometry and pixels on a worker, then install image and font
+  references on the drawing thread.
+
 ## 0.53.0
 
 - Add `newSharedFrameRenderer()` and `takeSharedFrame()` for headless rendering
