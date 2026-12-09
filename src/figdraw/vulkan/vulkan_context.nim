@@ -18,9 +18,10 @@ import ./vulkan_utils
 import ./vulkan_versions
 
 when HasVulkanDmabuf:
+  import ../common/dmabuf
   import ./vulkan_dmabuf
   export DmabufFrame, DmabufDescriptor, DmabufBusyError, DmabufUnavailableError
-  export vulkan_dmabuf.descriptor, vulkan_dmabuf.close
+  export dmabuf.descriptor, dmabuf.close
 
 export drawextras
 export vulkan_utils
@@ -1356,7 +1357,7 @@ when HasVulkanDmabuf:
       ctx.targetExtent = extent
 
     for index, target in ctx.dmabufTargets.pairs:
-      if not target.image.held:
+      if not target.image.buffer.held:
         ctx.acquiredImageIndex = index.uint32
         ctx.targetImage = target.image.image.handle
         ctx.targetFramebuffer = target.framebuffer
@@ -4538,6 +4539,13 @@ when HasVulkanDmabuf:
     result.targetTransferSrcSupported = true
     try:
       result.ensureGpuRuntime()
+    except VulkanError as error:
+      result.destroyGpu()
+      if error.res == VkErrorIncompatibleDriver:
+        raise newException(
+          DmabufUnavailableError, "No usable Vulkan driver for DMA-BUF export"
+        )
+      raise
     except CatchableError:
       result.destroyGpu()
       raise

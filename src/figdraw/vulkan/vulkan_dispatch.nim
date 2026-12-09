@@ -75,6 +75,7 @@ type VulkanDispatch* = ref object
   when HasVulkanDmabuf:
     vkGetDeviceProcAddr*: typeof(vkGetDeviceProcAddr)
     vkGetImageSubresourceLayout*: typeof(vkGetImageSubresourceLayout)
+    vkGetPhysicalDeviceFormatProperties*: typeof(vkGetPhysicalDeviceFormatProperties)
     vkGetMemoryFdKHR*: typeof(vkGetMemoryFdKHR)
     vkGetPhysicalDeviceImageFormatProperties2*:
       typeof(vkGetPhysicalDeviceImageFormatProperties2)

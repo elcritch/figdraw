@@ -60,6 +60,13 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
         var second = ctx.takeDmabufFrame()
         let secondFd = second.descriptor.fd
         check secondFd != info.fd
+        when defined(linux):
+          # Each export gets a new FD. The inode identifies the DMA-BUF itself.
+          var firstStat, secondStat: Stat
+          check fstat(info.fd, firstStat) == 0
+          check fstat(secondFd, secondStat) == 0
+          check (firstStat.st_dev, firstStat.st_ino) !=
+            (secondStat.st_dev, secondStat.st_ino)
         expect DmabufBusyError:
           drawFrame(size)
 

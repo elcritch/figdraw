@@ -1,58 +1,13 @@
 ## External Vulkan images backed by a single linear DMA-BUF plane.
 
-import std/posix
+import ../common/dmabuf
 import ./[vulkan_dispatch, vulkan_resources, vulkan_utils]
 
-type
-  DmabufDescriptor* = object
-    ## A single-plane, premultiplied RGBA image described for a DMA-BUF consumer.
-    fd*: cint
-    width*, height*: uint32
-    fourcc*: uint32
-    modifier*: uint64
-    stride*, offset*: uint32
-
-  DmabufLease = ref object
-    held: bool
-
-  DmabufFrameObj = object
-    info: DmabufDescriptor
-    lease: DmabufLease
-
-  DmabufFrame* = ref DmabufFrameObj
-    ## Owns an exported file descriptor and reserves its render buffer.
-    ## Keep it alive until the consumer finishes reading the frame. Use and
-    ## release it on the Vulkan context's thread.
-
-  DmabufUnavailableError* = object of CatchableError
-  DmabufBusyError* = object of CatchableError
-
-  DmabufImage* = object
-    image*: VulkanImage
-    foreignOwned*: bool
-    info: DmabufDescriptor
-    lease: DmabufLease
-
-proc release(frame: var DmabufFrameObj) {.raises: [].} =
-  if frame.lease != nil:
-    discard posix.close(frame.info.fd)
-    frame.lease.held = false
-    frame.lease = nil
-
-proc `=destroy`(frame: var DmabufFrameObj) =
-  frame.release()
-
-proc close*(frame: DmabufFrame) {.raises: [].} =
-  ## Releases the buffer for reuse. Call after the consumer has finished with
-  ## the image and any descriptors it obtained from this frame.
-  if frame != nil:
-    frame[].release()
-
-proc descriptor*(frame: DmabufFrame): DmabufDescriptor =
-  ## The file descriptor is borrowed until this frame is closed or destroyed.
-  if frame == nil or frame.lease == nil:
-    raise newException(ValueError, "DMA-BUF frame has been released")
-  frame.info
+type DmabufImage* = object
+  image*: VulkanImage
+  foreignOwned*: bool
+  buffer*: DmabufBuffer
+  info: DmabufDescriptor
 
 const
   DmabufFormat* = VK_FORMAT_R8G8B8A8_UNORM
@@ -80,6 +35,13 @@ proc dmabufImageLimits*(
   if apiVersion < VK_API_VERSION_1_1 or
       vk.vkGetPhysicalDeviceImageFormatProperties2 == nil or
       not checkDeviceExtensionSupport(vk, device, dmabufDeviceExtensions(apiVersion)):
+    return
+  var formatProps: VkFormatProperties
+  vk.vkGetPhysicalDeviceFormatProperties(device, DmabufFormat, formatProps.addr)
+  if (
+    uint32(formatProps.linearTilingFeatures) and
+    VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT
+  ) == 0:
     return
   var modifier = VkPhysicalDeviceImageDrmFormatModifierInfoEXT(
     sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT,
@@ -159,15 +121,22 @@ proc newDmabufImage*(
     pNext: dedicated.addr,
     handleTypes: VkExternalMemoryHandleTypeFlags(DmabufHandleType),
   )
+  let memoryIndex =
+    try:
+      findMemoryType(
+        vk,
+        physicalDevice,
+        requirements.memoryTypeBits,
+        VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+      )
+    except ValueError:
+      findMemoryType(
+        vk, physicalDevice, requirements.memoryTypeBits, 0.VkMemoryPropertyFlags
+      )
   let allocInfo = newVkMemoryAllocateInfo(
     pNext = exportInfo.addr,
     allocationSize = requirements.size,
-    memoryTypeIndex = findMemoryType(
-      vk,
-      physicalDevice,
-      requirements.memoryTypeBits,
-      VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
-    ),
+    memoryTypeIndex = memoryIndex,
   )
   checkVkResult vk.vkAllocateMemory(device, allocInfo.addr, nil, image.allocation.addr)
   checkVkResult vk.vkBindImageMemory(
@@ -185,7 +154,6 @@ proc newDmabufImage*(
 
   result = DmabufImage(
     image: image,
-    lease: DmabufLease(),
     info: DmabufDescriptor(
       width: extent.width,
       height: extent.height,
@@ -196,18 +164,14 @@ proc newDmabufImage*(
     ),
   )
 
-func held*(image: DmabufImage): bool {.inline.} =
-  image.lease != nil and image.lease.held
-
 proc exportFrame*(
-    vk: VulkanDispatch, device: VkDevice, image: DmabufImage
+    vk: VulkanDispatch, device: VkDevice, image: var DmabufImage
 ): DmabufFrame =
-  let info = VkMemoryGetFdInfoKHR(
+  let query = VkMemoryGetFdInfoKHR(
     sType: VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR,
     memory: image.image.allocation,
     handleType: DmabufHandleType,
   )
-  result = DmabufFrame(info: image.info)
-  checkVkResult vk.vkGetMemoryFdKHR(device, info.addr, result.info.fd.addr)
-  result.lease = image.lease
-  result.lease.held = true
+  var info = image.info
+  checkVkResult vk.vkGetMemoryFdKHR(device, query.addr, info.fd.addr)
+  result = image.buffer.leaseFrame(info)
