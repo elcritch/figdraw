@@ -7,8 +7,13 @@ import pkg/chroma
 import ./commons
 import ./common/fonttypes
 import ./common/imgutils
+import ./common/sharedframes
 import ./figbasics
 import ./fignodes
+
+export SharedFrame, SharedFrameKind, SharedFrameDescriptor
+export SharedFrameUnavailableError, SharedFrameBusyError
+export DmabufDescriptor, sharedframes.sharedDescriptor, sharedframes.close
 
 when UseMetalBackend:
   import metalx/[cametal, metal]
@@ -658,11 +663,27 @@ method beginFrame*(
 method endFrame*(impl: BackendContext) {.base.} =
   raise newException(ValueError, "Backend endFrame unavailable")
 
+method activateBackendContext*(impl: BackendContext) {.base.} =
+  ## Makes a backend-owned graphics context current on its render thread.
+  discard
+
 method finishPendingFrames*(impl: BackendContext) {.base.} =
   ## Waits for submitted GPU work before a presentation target is released.
   ## Call on the owning render thread, after ending the last frame. Backends
   ## that submit asynchronous work must override this operation.
   discard
+
+method usesSharedFrames*(impl: BackendContext): bool {.base.} =
+  ## Identifies contexts that render into exportable buffers.
+  false
+
+method takeSharedFrame*(impl: BackendContext): SharedFrame {.base.} =
+  ## Waits for the latest submitted frame and takes its lease once.
+  raise newException(SharedFrameUnavailableError, "This context cannot export frames")
+
+method closeSharedFrameContext*(impl: BackendContext) {.base.} =
+  ## Releases a headless context on its render thread.
+  raise newException(ValueError, "This context does not use shared frames")
 
 method translate*(impl: BackendContext, v: Vec2) {.base.} =
   raise newException(ValueError, "Backend translate unavailable")

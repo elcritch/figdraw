@@ -13,6 +13,8 @@ import common/fontutils
 import common/imgutils
 import extras/systemfonts
 
+const HasDmabufApi* = (defined(linux) or defined(freebsd)) and not defined(emscripten)
+
 const UseVulkanReadback* {.booldefine: "figdraw.vulkanReadback".} = false
 const WantMetalBackend {.booldefine: "figdraw.metal".} = defined(macosx)
 const UseOpenGlBackend* {.booldefine: "figdraw.opengl".} =

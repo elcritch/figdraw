@@ -2,9 +2,17 @@
 
 ## Unreleased
 
-## 0.52.3
+## 0.53.1
 
-- SVG geometry and pixels can be prepared on a worker before the drawing thread installs the image and font references.
+- Prepare SVG geometry and pixels on a worker, then install image and font
+  references on the drawing thread.
+
+## 0.53.0
+
+- Add `newSharedFrameRenderer()` and `takeSharedFrame()` for headless rendering
+  and frame export. Vulkan and EGL/OpenGL provide DMA-BUF descriptors on Linux
+  and FreeBSD. Shared frame leases track handle ownership and buffer reuse.
+  The GTK4 example demonstrates cross-process rendering.
 
 ## 0.52.2
 

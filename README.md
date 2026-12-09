@@ -492,6 +492,67 @@ Run under an X11 or Wayland session (or `xvfb-run -a` for X11 in CI).
 `FIGDRAW_REQUIRE_GRAPHICS=1` makes unavailable graphics fail these tests instead
 of skipping them. Linux CI runs both display paths with validation enabled.
 
+### Headless shared frames
+
+`newSharedFrameRenderer()` renders without a window using the configured
+graphics backend. On Linux and FreeBSD, OpenGL and Vulkan export frames through
+DMA-BUF. A `SharedFrame` holds the buffer while a consumer uses it. Its
+`SharedFrameDescriptor` identifies the transport in `kind`. For `sfDmabuf`, the
+`dmabuf` field holds the FD, dimensions, DRM FourCC, modifier, stride, and
+offset for a top-down, single-plane, premultiplied RGBA image.
+
+- For OpenGL, build with `-d:figdraw.opengl=on`. The renderer creates a
+  surfaceless EGL OpenGL 3.3 context and uses `EGL_MESA_image_dma_buf_export`.
+  The descriptor reports the driver-selected layout, which the consumer must
+  support. OpenGL uses one GPU blit to orient the exported image.
+- For Vulkan, enable the Atlas `vulkan` feature and build with
+  `-d:figdraw.vulkan=on -d:figdraw.opengl=off`. The Vulkan device must support
+  exporting linear `DRM_FORMAT_ABGR8888`.
+
+```nim
+import figdraw
+
+proc renderExample() =
+  let renderer = newSharedFrameRenderer()
+  defer:
+    renderer.closeSharedFrameRenderer()
+
+  var nodes = newRenders()
+  discard nodes.addRoot(
+    0.ZLevel, Fig(kind: nkRectangle, screenBox: rect(0, 0, 200, 80), fill: rgba(26, 160, 94, 255))
+  )
+  renderer.renderFrame(nodes, vec2(640, 480))
+  let frame = renderer.takeSharedFrame()
+  let descriptor = frame.sharedDescriptor()
+  case descriptor.kind
+  of sfDmabuf:
+    let info = descriptor.dmabuf
+    # Send info.fd via SCM_RIGHTS and send the remaining fields as metadata.
+    # Keep frame alive until the consumer has finished with the buffer.
+```
+
+`takeSharedFrame()` waits for rendering to finish and takes the lease for the
+latest submitted frame. The descriptor borrows its native handle from the
+lease. Call `frame.close()` on the render thread after the consumer finishes
+with the buffer, or drop the last reference on that thread. With both buffers
+at the current size leased, rendering raises `SharedFrameBusyError`. A resize
+allocates fresh buffers. Outstanding leases remain valid across resize and
+after `closeSharedFrameRenderer()`.
+
+The backend modules also expose `newOpenGlDmabufContext()` and
+`newDmabufContext()` for direct OpenGL and Vulkan use, respectively. Their
+`takeDmabufFrame()` and `descriptor()` calls expose the same DMA-BUF lease.
+
+The [GTK4 example](examples/dmabuf_gtk.nim) starts a separate renderer process,
+passes the frame over a Unix socket, and imports it as a GTK texture. It
+requires GTK 4.14 or newer built with DMA-BUF support and a display that
+supports the exported format.
+
+```sh
+nim r -d:figdraw.opengl=on examples/dmabuf_gtk.nim
+nim r -d:figdraw.vulkan=on -d:figdraw.opengl=off examples/dmabuf_gtk.nim
+```
+
 ### Software OpenGL
 
 Set `FIGDRAW_SOFTWARE_GL=1` before starting an application to request Mesa
