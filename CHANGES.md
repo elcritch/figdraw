@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.53.0
+
 - Add `newSharedFrameRenderer()` and `takeSharedFrame()` for headless rendering
   and frame export. Vulkan and EGL/OpenGL provide DMA-BUF descriptors on Linux
   and FreeBSD. Shared frame leases track handle ownership and buffer reuse.
