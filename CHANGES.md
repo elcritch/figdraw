@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.52.1
+
+- The `siwin` feature requires siwin 1500e22e, which parents Wayland popups
+  to libdecor-decorated windows. On compositors without server-side
+  decorations, such as GNOME/Mutter, popups no longer fail with
+  `Wayland popup parent must expose an xdg_surface`.
+
 ## 0.52.0
 
 - Subpixel text positioning snaps glyphs to device pixels instead of to the
