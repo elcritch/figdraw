@@ -205,7 +205,7 @@ type
       dmabuf: bool
       dmabufLimits: VkExtent3D
       dmabufTargets: array[2, DmabufTarget]
-      dmabufFrameReady: bool
+      dmabufFrameReady, sharedFrameClosed: bool
 
     surface: VkSurfaceKHR
     surfaceOwnedByContext: bool
@@ -1938,6 +1938,9 @@ proc beginRenderPassIfNeeded(ctx: VulkanContext) =
     ctx.applyClipScissor()
 
 proc ensureGpuRuntime(ctx: VulkanContext) =
+  when HasVulkanDmabuf:
+    if ctx.sharedFrameClosed:
+      raise newException(ValueError, "Vulkan shared frame context is closed")
   if ctx.gpuReady:
     return
 
@@ -4205,6 +4208,15 @@ when HasVulkanDmabuf:
     )
     ctx.dmabufFrameReady = false
 
+  method usesSharedFrames*(ctx: VulkanContext): bool =
+    ctx.usesDmabuf()
+
+  method takeSharedFrame*(ctx: VulkanContext): SharedFrame =
+    if not ctx.usesSharedFrames():
+      raise
+        newException(SharedFrameUnavailableError, "This context cannot export frames")
+    ctx.takeDmabufFrame()
+
 method endFrame*(ctx: VulkanContext) =
   assert ctx.frameBegun == true, "ctx.beginFrame was not called first."
   assert ctx.opacityGroups.len == 0, "Not all opacity groups have been ended."
@@ -4624,6 +4636,14 @@ proc releaseBackendResources*(ctx: VulkanContext) =
   ## caller can replace its target; a backend fallback no longer needs it.
   ctx.destroyGpu()
   ctx.clearPresentTarget()
+
+when HasVulkanDmabuf:
+  method closeSharedFrameContext*(ctx: VulkanContext) =
+    if not ctx.usesSharedFrames():
+      raise newException(ValueError, "This context does not use shared frames")
+    if not ctx.sharedFrameClosed:
+      ctx.releaseBackendResources()
+      ctx.sharedFrameClosed = true
 
 proc setSwapchainProfile*(ctx: VulkanContext, profile: VulkanSwapchainProfile) =
   if ctx.requestedSwapchainProfile == profile:

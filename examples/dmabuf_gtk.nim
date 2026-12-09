@@ -5,12 +5,7 @@ import figdraw/commons
 
 when HasDmabufApi and (UseVulkanBackend or UseOpenGlBackend):
   import std/[os, osproc, posix, strutils]
-  import pkg/chroma
-  import figdraw/[fignodes, figrender]
-  when UseVulkanBackend:
-    import figdraw/vulkan/vulkan_context
-  else:
-    import figdraw/opengl/glcontext
+  import figdraw
 
   {.passC: staticExec("pkg-config --cflags gtk4").strip().}
   {.passL: staticExec("pkg-config --libs gtk4").strip().}
@@ -123,15 +118,10 @@ when HasDmabufApi and (UseVulkanBackend or UseOpenGlBackend):
   proc render(socket: cint) =
     defer:
       discard posix.close(socket)
-    let ctx =
-      when UseVulkanBackend:
-        newDmabufContext(atlasSize = 64)
-      else:
-        newOpenGlDmabufContext(atlasSize = 64)
+    let renderer = newSharedFrameRenderer(atlasSize = 64)
     defer:
-      ctx.releaseBackendResources()
+      renderer.closeSharedFrameRenderer()
 
-    let renderer = newFigRenderer(ctx)
     var nodes = newRenders()
     discard nodes.addRoot(
       0.ZLevel,
@@ -142,10 +132,10 @@ when HasDmabufApi and (UseVulkanBackend or UseOpenGlBackend):
       ),
     )
     renderer.renderFrame(nodes, vec2(480, 320), clearColor = color(0, 0, 0, 1))
-    let frame = ctx.takeDmabufFrame()
+    let frame = renderer.takeSharedFrame()
     defer:
       frame.close()
-    var info = frame.descriptor
+    var info = frame.sharedDescriptor().dmabuf
     transferFrame(SocketHandle(socket), info, sending = true)
 
     # The viewer closes the connection after finishing with the texture.

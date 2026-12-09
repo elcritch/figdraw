@@ -164,6 +164,8 @@ proc close*(state: EglDmabuf) =
   discard egl.eglDestroyContext(display, state.context)
   discard egl.eglBindAPI(previousApi)
   state.context = nil
+  state.targets = default(typeof(state.targets))
+  state.drawTarget = default(GlColorTarget)
   state.ready = false
 
 proc newEglDmabuf*(): EglDmabuf =
@@ -187,6 +189,12 @@ proc newEglDmabuf*(): EglDmabuf =
   let previousApi = egl.eglQueryAPI()
   if egl.eglBindAPI(EGL_OPENGL_API) == 0:
     raise newException(DmabufUnavailableError, "Could not bind the EGL OpenGL API")
+  var initialized = false
+  defer:
+    if not initialized:
+      if result != nil:
+        result.close()
+      discard egl.eglBindAPI(previousApi)
   let contextAttrs = [
     EGL_CONTEXT_MAJOR_VERSION, 3.cint, EGL_CONTEXT_MINOR_VERSION, 3.cint,
     EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE,
@@ -194,7 +202,6 @@ proc newEglDmabuf*(): EglDmabuf =
   result =
     EglDmabuf(context: egl.eglCreateContext(display, config, nil, contextAttrs[0].addr))
   if result.context == nil:
-    discard egl.eglBindAPI(previousApi)
     raise
       newException(DmabufUnavailableError, "Could not create an EGL OpenGL 3.3 context")
   try:
@@ -207,10 +214,9 @@ proc newEglDmabuf*(): EglDmabuf =
     glGetIntegerv(GL_MAX_VIEWPORT_DIMS, viewportLimits[0].addr)
     result.maxWidth = min(textureLimit, viewportLimits[0])
     result.maxHeight = min(textureLimit, viewportLimits[1])
-  except CatchableError:
-    result.close()
-    discard egl.eglBindAPI(previousApi)
-    raise
+    initialized = true
+  except GLerror as error:
+    raise newException(DmabufUnavailableError, "Could not initialize EGL OpenGL", error)
 
 proc destroy(target: var GlColorTarget) =
   if target.framebuffer != 0:
@@ -265,7 +271,7 @@ proc initTarget(state: EglDmabuf, target: var GlDmabufTarget, width, height: int
   var modifiers: array[4, uint64]
   if egl.eglExportDMABUFImageQueryMESA(
     display, target.image, fourcc.addr, planes.addr, modifiers[0].addr
-  ) == 0 or planes != 1:
+  ) == 0 or planes != 1 or fourcc == 0:
     raise newException(
       DmabufUnavailableError,
       "OpenGL texture cannot be exported as a single DMA-BUF plane",
@@ -316,6 +322,8 @@ proc beginDmabufFrame*(
 proc endDmabufFrame*(state: EglDmabuf) =
   let width = state.drawTarget.texture.width
   let height = state.drawTarget.texture.height
+  defer:
+    glBindFramebuffer(GL_FRAMEBUFFER, state.drawTarget.framebuffer)
   glDisable(GL_SCISSOR_TEST)
   glBindFramebuffer(GL_READ_FRAMEBUFFER, state.drawTarget.framebuffer)
   glBindFramebuffer(
@@ -325,7 +333,6 @@ proc endDmabufFrame*(state: EglDmabuf) =
   glBlitFramebuffer(
     0, 0, width, height, 0, height, width, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST.GLenum
   )
-  glBindFramebuffer(GL_FRAMEBUFFER, state.drawTarget.framebuffer)
   state.ready = true
 
 proc takeDmabufFrame*(state: EglDmabuf): DmabufFrame =

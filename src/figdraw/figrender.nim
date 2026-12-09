@@ -336,6 +336,34 @@ proc newFigRenderer*(ctx: BackendContext): FigRenderer[NoRendererBackendState] =
   result.textSubpixelGlyphVariantsDesired = runtimeTextSubpixelGlyphVariantsRequested()
   result.applyTextRuntimeFlags()
 
+proc newSharedFrameRenderer*(
+    atlasSize = 1024, pixelScale = 1.0'f32
+): FigRenderer[NoRendererBackendState] =
+  ## Uses the configured graphics backend to render shareable frames without a window.
+  ## Raises SharedFrameUnavailableError if the backend cannot export frames.
+  when HasDmabufApi and UseOpenGlBackend:
+    result = newFigRenderer(newOpenGlDmabufContext(atlasSize, pixelScale))
+  elif HasDmabufApi and UseVulkanBackend:
+    try:
+      result = newFigRenderer(newDmabufContext(atlasSize, pixelScale))
+    except LibraryError as error:
+      raise newException(SharedFrameUnavailableError, error.msg, error)
+  else:
+    raise newException(
+      SharedFrameUnavailableError,
+      "The configured backend has no shared frame transport",
+    )
+
+proc takeSharedFrame*[BackendState](renderer: FigRenderer[BackendState]): SharedFrame =
+  ## Waits for rendering and leases the latest frame. Take it once per submission.
+  if renderer.ctx == nil:
+    raise newException(SharedFrameUnavailableError, "This renderer has no context")
+  renderer.ctx.takeSharedFrame()
+
+proc closeSharedFrameRenderer*[BackendState](renderer: FigRenderer[BackendState]) =
+  ## Releases renderer resources on the render thread. Leased frames remain valid.
+  renderer.ctx.closeSharedFrameContext()
+
 proc newFigRenderer*[BackendState](
     ctx: BackendContext, backendState: BackendState
 ): FigRenderer[BackendState] =
@@ -2121,11 +2149,9 @@ proc renderFrame*[BackendState; Input: RenderInput](
         frameSize, clearMain = clearMain, clearMainColor = clearColor
       )
     except CatchableError as exc:
-      if renderer.ctx.kind() == rbOpenGL or not allowOpenGlFallback:
+      if renderer.ctx.kind() == rbOpenGL or renderer.ctx.usesSharedFrames() or
+          not allowOpenGlFallback:
         raise
-      when UseVulkanBackend:
-        if renderer.ctx of VulkanContext and VulkanContext(renderer.ctx).usesDmabuf():
-          raise
       if not renderer.contextActivation.isNil:
         # Window hosts may skip binding their OpenGL context while another
         # backend presents; bind it before creating the fallback context.

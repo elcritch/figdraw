@@ -9,19 +9,19 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
 
   suite "Vulkan DMA-BUF export":
     test "exports RGBA frames and waits for their consumers before reusing a buffer":
-      var ctx: VulkanContext
+      var renderer: FigRenderer[NoRendererBackendState]
       try:
-        ctx = newDmabufContext(atlasSize = 64)
-      except DmabufUnavailableError, LibraryError:
+        renderer = newSharedFrameRenderer(atlasSize = 64)
+      except SharedFrameUnavailableError:
         if getEnv("FIGDRAW_REQUIRE_DMABUF") == "1":
           raise
         skip()
-      if ctx != nil:
+      if renderer != nil:
+        let ctx = VulkanContext(renderer.ctx)
         defer:
-          ctx.releaseBackendResources()
+          renderer.closeSharedFrameRenderer()
           check ctx.validationErrorCount() == 0
 
-        let renderer = newFigRenderer(ctx)
         var nodes = newRenders()
         discard nodes.addRoot(
           0.ZLevel,
@@ -38,8 +38,10 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
         expect ValueError:
           discard ctx.takeDmabufFrame()
         drawFrame(size)
-        let first = ctx.takeDmabufFrame()
-        let info = first.descriptor
+        let first = renderer.takeSharedFrame()
+        let descriptor = first.sharedDescriptor()
+        require descriptor.kind == sfDmabuf
+        let info = descriptor.dmabuf
         check info.fd >= 0
         check (fcntl(info.fd, F_GETFD) and FD_CLOEXEC) != 0
         check info.width == 37
@@ -80,6 +82,9 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
         let resized = ctx.takeDmabufFrame()
         check resized.descriptor.width == 51
         check resized.descriptor.height == 29
+        renderer.closeSharedFrameRenderer()
+        expect ValueError:
+          drawFrame(size)
         check first.descriptor.width == 37
         check fcntl(info.fd, F_GETFD) != -1
 

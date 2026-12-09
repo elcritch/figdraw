@@ -581,18 +581,25 @@ when HasDmabufApi:
     ## Creates a surfaceless EGL OpenGL renderer with exportable DMA-BUF frames.
     ## If both buffers are leased, beginFrame raises DmabufBusyError.
     let state = newEglDmabuf()
+    var initialized = false
+    defer:
+      if not initialized:
+        state.close()
     try:
       result = newContext(atlasSize = atlasSize, pixelScale = pixelScale)
       result.dmabuf = state
-    except CatchableError:
-      state.close()
-      raise
+      initialized = true
+    except GLerror as error:
+      raise newException(
+        DmabufUnavailableError, "Could not initialize the OpenGL renderer", error
+      )
 
   proc releaseBackendResources*(ctx: OpenGlContext) =
     ## Releases the EGL context and its graphics resources on the render thread.
     if ctx.dmabuf != nil:
       ctx.dmabuf.close()
       ctx.renderFramebuffer = 0
+      ctx.frameBegun = false
 
   proc takeDmabufFrame*(ctx: OpenGlContext): DmabufFrame =
     ## Waits for the latest submitted DMA-BUF frame and takes its lease.
@@ -604,6 +611,20 @@ when HasDmabufApi:
   method activateBackendContext*(ctx: OpenGlContext) =
     if ctx.dmabuf != nil:
       ctx.dmabuf.activate()
+
+  method usesSharedFrames*(ctx: OpenGlContext): bool =
+    ctx.dmabuf != nil
+
+  method takeSharedFrame*(ctx: OpenGlContext): SharedFrame =
+    if not ctx.usesSharedFrames():
+      raise
+        newException(SharedFrameUnavailableError, "This context cannot export frames")
+    ctx.takeDmabufFrame()
+
+  method closeSharedFrameContext*(ctx: OpenGlContext) =
+    if not ctx.usesSharedFrames():
+      raise newException(ValueError, "This context does not use shared frames")
+    ctx.releaseBackendResources()
 
 func `[]=`(t: var Table[Hash, Rect], key: string, rect: Rect) =
   t[hash(key)] = rect
@@ -2237,6 +2258,9 @@ method endFrame*(ctx: OpenGlContext) =
   assert ctx.opacityDepth == 0, "Not all opacity groups have been ended."
   assert ctx.maskTextureWrite == 0, "Not all masks have been popped."
   assert ctx.rectMaskStack.len == 0, "Not all rect masks have been popped."
+  when HasDmabufApi:
+    if ctx.dmabuf != nil:
+      ctx.dmabuf.activate()
   ctx.frameBegun = false
 
   ctx.flush()

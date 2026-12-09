@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Add headless DMA-BUF export on Linux and FreeBSD for Vulkan and EGL/OpenGL.
-  Both backends return the same frame lease with image layout and FD ownership.
+- Add `newSharedFrameRenderer()` and `takeSharedFrame()` for headless rendering
+  and frame export. Vulkan and EGL/OpenGL provide DMA-BUF descriptors on Linux
+  and FreeBSD. Shared frame leases track handle ownership and buffer reuse.
   The GTK4 example demonstrates cross-process rendering.
 
 ## 0.52.2
