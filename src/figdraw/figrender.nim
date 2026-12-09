@@ -465,10 +465,15 @@ type DeviceGlyphSnap = object
   scale: Vec2
 
 proc deviceGlyphSnap(ctx: BackendContext): DeviceGlyphSnap =
-  let
+  ## Custom backends without `transformPoint` get an unaligned snap, which
+  ## leaves standard glyph positions as laid out.
+  var origin, xAxis, yAxis: Vec2
+  try:
     origin = ctx.transformPoint(vec2(0.0'f32, 0.0'f32))
     xAxis = ctx.transformPoint(vec2(1.0'f32, 0.0'f32)) - origin
     yAxis = ctx.transformPoint(vec2(0.0'f32, 1.0'f32)) - origin
+  except ValueError:
+    return
   result.origin = origin
   result.scale = vec2(xAxis.x, yAxis.y)
   result.aligned =
@@ -490,6 +495,16 @@ proc snapGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2): float32 =
     glyphPos.x -= result
     glyphPos.y += (round(device.y) - device.y) / snap.scale.y
   result = max(0.0'f32, min(result, 0.999'f32))
+
+proc roundGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2) =
+  ## Move `glyphPos` to the nearest device pixel. Standard glyph images are
+  ## rasterized at whole-pixel origins, so a fractional device position makes
+  ## the bilinear atlas sampling blend every texel into its neighbors.
+  if not snap.aligned:
+    return
+  let device = snap.origin + glyphPos * snap.scale
+  glyphPos.x += (round(device.x) - device.x) / snap.scale.x
+  glyphPos.y += (round(device.y) - device.y) / snap.scale.y
 
 proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} =
   ## Render characters (glyphs)
@@ -531,12 +546,9 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
     ctx.renderTextDecorations(node.textLayout)
 
     # Snap glyphs in device pixels, not text-box coordinates: a text box at a
-    # fractional position would otherwise leave every glyph between pixels.
-    let snap =
-      if subpixelPositioning:
-        ctx.deviceGlyphSnap()
-      else:
-        DeviceGlyphSnap()
+    # fractional position, or a glyph at a fractional advance, would otherwise
+    # be drawn between pixels.
+    let snap = ctx.deviceGlyphSnap()
 
     for glyph in node.textLayout.glyphs():
       if glyph.isWhitespace:
@@ -552,6 +564,8 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
           subpixelVariant = toGlyphVariantSubpixelStep(fractionalX)
         else:
           subpixelShift = fractionalX
+      else:
+        snap.roundGlyph(glyphPos)
 
       let glyphId =
         glyph.hash(lcdFiltering = lcdFiltering, subpixelVariant = subpixelVariant)
