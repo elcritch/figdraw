@@ -1,4 +1,4 @@
-version = "0.52.0"
+version = "0.52.1"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -54,8 +54,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Includes the Cocoa surface presentation controls from siwin PR #66.
-  requires "siwin#369ee09552d34834e307d906c1cbf8b299cb6983"
+  # Includes libdecor popup parenting from siwin PR #67 (GNOME/Mutter).
+  requires "siwin#1500e22e1a57821c956b5d863f68ccffb66fc32f"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
