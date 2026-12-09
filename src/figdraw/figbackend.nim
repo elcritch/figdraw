@@ -658,6 +658,10 @@ method beginFrame*(
 method endFrame*(impl: BackendContext) {.base.} =
   raise newException(ValueError, "Backend endFrame unavailable")
 
+method activateBackendContext*(impl: BackendContext) {.base.} =
+  ## Makes a backend-owned graphics context current on its render thread.
+  discard
+
 method finishPendingFrames*(impl: BackendContext) {.base.} =
   ## Waits for submitted GPU work before a presentation target is released.
   ## Call on the owning render thread, after ending the last frame. Backends

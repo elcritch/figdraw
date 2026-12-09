@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- Add headless Vulkan DMA-BUF export on Linux and FreeBSD. A frame lease
-  supplies its FD and image layout and holds the buffer until the consumer
-  releases it. The GTK4 example demonstrates cross-process rendering.
+- Add headless DMA-BUF export on Linux and FreeBSD for Vulkan and EGL/OpenGL.
+  Both backends return the same frame lease with image layout and FD ownership.
+  The GTK4 example demonstrates cross-process rendering.
 
 ## 0.52.2
 

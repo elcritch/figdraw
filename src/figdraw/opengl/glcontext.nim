@@ -17,6 +17,12 @@ import ../utils/drawextras
 import ../utils/drawboxes
 import ../utils/drawshadows
 
+when HasDmabufApi:
+  import ../common/dmabuf
+  import ./egl_dmabuf
+  export DmabufFrame, DmabufDescriptor, DmabufBusyError, DmabufUnavailableError
+  export dmabuf.descriptor, dmabuf.close
+
 export drawextras
 
 logScope:
@@ -75,6 +81,9 @@ type OpenGlContext* = ref object of figbackend.BackendContext
   frameSize: Vec2 ## Dimensions of the window frame
   vertexArrayId, rectMaskVertexArrayId, maskVertexArrayId, blurVertexArrayId: GLuint
   maskFramebufferId, blurFramebufferId, compositeVertexArrayId: GLuint
+  renderFramebuffer: GLuint
+  when HasDmabufApi:
+    dmabuf: EglDmabuf
   opacityGroups: seq[OpacityGroup]
   opacityDepth: int
   frameBegun, maskBegun: bool
@@ -119,7 +128,7 @@ proc activeFramebuffer(ctx: OpenGlContext): GLuint =
   if ctx.opacityDepth > 0:
     ctx.opacityGroups[ctx.opacityDepth - 1].framebuffer
   else:
-    0
+    ctx.renderFramebuffer
 
 proc toKey*(h: Hash): Hash =
   h
@@ -566,6 +575,35 @@ proc newContext*(
   glGenFramebuffers(1, result.blurFramebufferId.addr)
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0)
+
+when HasDmabufApi:
+  proc newOpenGlDmabufContext*(atlasSize = 1024, pixelScale = 1.0): OpenGlContext =
+    ## Creates a surfaceless EGL OpenGL renderer with exportable DMA-BUF frames.
+    ## If both buffers are leased, beginFrame raises DmabufBusyError.
+    let state = newEglDmabuf()
+    try:
+      result = newContext(atlasSize = atlasSize, pixelScale = pixelScale)
+      result.dmabuf = state
+    except CatchableError:
+      state.close()
+      raise
+
+  proc releaseBackendResources*(ctx: OpenGlContext) =
+    ## Releases the EGL context and its graphics resources on the render thread.
+    if ctx.dmabuf != nil:
+      ctx.dmabuf.close()
+      ctx.renderFramebuffer = 0
+
+  proc takeDmabufFrame*(ctx: OpenGlContext): DmabufFrame =
+    ## Waits for the latest submitted DMA-BUF frame and takes its lease.
+    ## Take it once after endFrame and before beginning another frame.
+    if ctx.dmabuf == nil or ctx.frameBegun:
+      raise newException(ValueError, "No submitted OpenGL DMA-BUF frame is available")
+    ctx.dmabuf.takeDmabufFrame()
+
+  method activateBackendContext*(ctx: OpenGlContext) =
+    if ctx.dmabuf != nil:
+      ctx.dmabuf.activate()
 
 func `[]=`(t: var Table[Hash, Rect], key: string, rect: Rect) =
   t[hash(key)] = rect
@@ -1078,12 +1116,8 @@ method drawFilledQuad*(
     uvQuad = [uv, uv, uv, uv]
 
   # Filled geometry can be thinner than a pixel; snapping collapses its edges.
-  let posQuad = [
-    ctx.mat * verts[0],
-    ctx.mat * verts[1],
-    ctx.mat * verts[2],
-    ctx.mat * verts[3],
-  ]
+  let posQuad =
+    [ctx.mat * verts[0], ctx.mat * verts[1], ctx.mat * verts[2], ctx.mat * verts[3]]
   ctx.drawQuad(posQuad, uvQuad, colors)
 
 type SdfMode* = figbackend.SdfMode
@@ -2194,6 +2228,7 @@ proc beginFrameDefaultProj(ctx: OpenGlContext, frameSize: Vec2) =
   )
 
 method finishPendingFrames*(ctx: OpenGlContext) =
+  ctx.activateBackendContext()
   glFinish()
 
 method endFrame*(ctx: OpenGlContext) =
@@ -2205,6 +2240,9 @@ method endFrame*(ctx: OpenGlContext) =
   ctx.frameBegun = false
 
   ctx.flush()
+  when HasDmabufApi:
+    if ctx.dmabuf != nil:
+      ctx.dmabuf.endDmabufFrame()
 
 method translate*(ctx: OpenGlContext, v: Vec2) =
   ## Translate the internal transform.
@@ -2304,7 +2342,25 @@ method beginFrame*(
     clearMain = false,
     clearMainColor: Color = whiteColor,
 ) =
-  glBindFramebuffer(GL_FRAMEBUFFER, 0)
+  assert not ctx.frameBegun, "ctx.beginFrame has already been called."
+  var clearTarget = clearMain
+  var clearColor = clearMainColor
+  when HasDmabufApi:
+    if ctx.dmabuf != nil:
+      let (framebuffer, resized) = ctx.dmabuf.beginDmabufFrame(frameSize.x, frameSize.y)
+      ctx.renderFramebuffer = framebuffer
+      clearTarget = clearMain or resized
+      clearColor =
+        if clearMain:
+          color(
+            clearColor.r * clearColor.a,
+            clearColor.g * clearColor.a,
+            clearColor.b * clearColor.a,
+            clearColor.a,
+          )
+        else:
+          color(0, 0, 0, 0)
+  glBindFramebuffer(GL_FRAMEBUFFER, ctx.renderFramebuffer)
   glDisable(GL_SCISSOR_TEST)
   glDisable(GL_DEPTH_TEST)
   glDisable(GL_CULL_FACE)
@@ -2315,15 +2371,13 @@ method beginFrame*(
   glBlendFuncSeparate(
     GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA
   )
-  if clearMain:
-    glClearColor(
-      clearMainColor.r.GLfloat, clearMainColor.g.GLfloat, clearMainColor.b.GLfloat,
-      clearMainColor.a.GLfloat,
-    )
+  if clearTarget:
+    glClearColor(clearColor.r, clearColor.g, clearColor.b, clearColor.a)
     glClear(GL_COLOR_BUFFER_BIT)
   beginFrameDefaultProj(ctx, frameSize)
 
 method readPixels*(ctx: OpenGlContext, frame: Rect, readFront: bool): Image =
+  ctx.activateBackendContext()
   var viewport: array[4, GLint]
   glGetIntegerv(GL_VIEWPORT, viewport[0].addr)
 
@@ -2347,21 +2401,25 @@ method readPixels*(ctx: OpenGlContext, frame: Rect, readFront: bool): Image =
 
   let wantBack = not readFront
   var canSelectReadBuffer = true
-  try:
-    glReadBuffer(if wantBack: GL_BACK else: GL_FRONT)
-    if wantBack and glGetError() != GL_NO_ERROR:
-      # Wayland/EGL may expose a single-buffer drawable where GL_BACK is invalid.
-      glReadBuffer(GL_FRONT)
-  except GLerror:
-    # GLES/EGL paths can reject glReadBuffer; read from default color buffer.
-    canSelectReadBuffer = false
+  if ctx.renderFramebuffer != 0:
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, ctx.renderFramebuffer)
+    glReadBuffer(GL_COLOR_ATTACHMENT0)
+  else:
+    try:
+      glReadBuffer(if wantBack: GL_BACK else: GL_FRONT)
+      if wantBack and glGetError() != GL_NO_ERROR:
+        # Wayland/EGL may expose a single-buffer drawable where GL_BACK is invalid.
+        glReadBuffer(GL_FRONT)
+    except GLerror:
+      # GLES/EGL paths can reject glReadBuffer; read from default color buffer.
+      canSelectReadBuffer = false
   result = newImage(w, h)
   withClientPixels(false):
     glReadPixels(
       x.GLint, y.GLint, w.GLint, h.GLint, GL_RGBA, GL_UNSIGNED_BYTE, result.data[0].addr
     )
   result.flipVertical()
-  if canSelectReadBuffer:
+  if canSelectReadBuffer and ctx.renderFramebuffer == 0:
     try:
       glReadBuffer(GL_BACK)
     except GLerror:

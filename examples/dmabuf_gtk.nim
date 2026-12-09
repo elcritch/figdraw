@@ -1,14 +1,16 @@
 ## Renders one frame in a separate process and displays it as a GTK4 texture.
-## Requires GTK 4.14+ and a Vulkan device that can export linear RGBA DMA-BUFs.
+## Requires GTK 4.14+ with DMA-BUF support and a Vulkan or EGL/OpenGL exporter.
 
 import figdraw/commons
 
-when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
-    not defined(emscripten):
+when HasDmabufApi and (UseVulkanBackend or UseOpenGlBackend):
   import std/[os, osproc, posix, strutils]
   import pkg/chroma
   import figdraw/[fignodes, figrender]
-  import figdraw/vulkan/vulkan_context
+  when UseVulkanBackend:
+    import figdraw/vulkan/vulkan_context
+  else:
+    import figdraw/opengl/glcontext
 
   {.passC: staticExec("pkg-config --cflags gtk4").strip().}
   {.passL: staticExec("pkg-config --libs gtk4").strip().}
@@ -121,7 +123,11 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
   proc render(socket: cint) =
     defer:
       discard posix.close(socket)
-    let ctx = newDmabufContext(atlasSize = 64)
+    let ctx =
+      when UseVulkanBackend:
+        newDmabufContext(atlasSize = 64)
+      else:
+        newOpenGlDmabufContext(atlasSize = 64)
     defer:
       ctx.releaseBackendResources()
 
@@ -131,8 +137,8 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
       0.ZLevel,
       Fig(
         kind: nkRectangle,
-        screenBox: rect(72, 64, 336, 192),
-        fill: rgba(235, 235, 235, 255),
+        screenBox: rect(72, 40, 336, 100),
+        fill: rgba(235, 65, 21, 255),
       ),
     )
     renderer.renderFrame(nodes, vec2(480, 320), clearColor = color(0, 0, 0, 1))
@@ -190,9 +196,15 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
       let stride = info.width.int * 4
       var pixels = newSeq[uint8](stride * info.height.int)
       gdk_texture_download(texture, pixels[0].addr, stride.csize_t)
-      let center = info.height.int div 2 * stride + info.width.int div 2 * 4
-      doAssert pixels[0] == 0 and pixels[center] == 235
-      echo "GTK imported the Vulkan DMA-BUF and verified its pixels"
+      let top = 80 * stride + info.width.int div 2 * 4
+      let bottom = 240 * stride + info.width.int div 2 * 4
+      when cpuEndian == littleEndian:
+        doAssert pixels[top ..< top + 4] == @[21'u8, 65, 235, 255]
+        doAssert pixels[bottom ..< bottom + 4] == @[0'u8, 0, 0, 255]
+      else:
+        doAssert pixels[top ..< top + 4] == @[255'u8, 235, 65, 21]
+        doAssert pixels[bottom ..< bottom + 4] == @[255'u8, 0, 0, 0]
+      echo "GTK imported the DMA-BUF and verified its pixels"
     else:
       let window = gtk_window_new()
       discard g_object_ref(window)
@@ -237,4 +249,4 @@ when UseVulkanBackend and (defined(linux) or defined(freebsd)) and
     else:
       run()
 else:
-  {.error: "Build this example with -d:figdraw.vulkan on Linux or FreeBSD".}
+  {.error: "Build this example with OpenGL or Vulkan on Linux or FreeBSD".}

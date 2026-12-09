@@ -78,6 +78,8 @@ proc activateContext*[BackendState](renderer: FigRenderer[BackendState]) =
   ## Make the renderer's OpenGL context current before using its GPU resources.
   if not renderer.contextActivation.isNil and renderer.backendKind() == rbOpenGL:
     renderer.contextActivation(renderer)
+  elif renderer.ctx != nil:
+    renderer.ctx.activateBackendContext()
 
 proc finishPendingFrames*[BackendState](renderer: FigRenderer[BackendState]) =
   ## Waits for submitted frames on the renderer's owning thread. The host window
