@@ -492,6 +492,49 @@ Run under an X11 or Wayland session (or `xvfb-run -a` for X11 in CI).
 `FIGDRAW_REQUIRE_GRAPHICS=1` makes unavailable graphics fail these tests instead
 of skipping them. Linux CI runs both display paths with validation enabled.
 
+### Headless Vulkan DMA-BUF export
+
+On Linux and FreeBSD, `newDmabufContext()` renders to images that can be shared
+with another process through DMA-BUF. Build with `-d:figdraw.vulkan` and enable
+the Atlas `vulkan` feature. The Vulkan device must support exporting the
+single-plane, linear `DRM_FORMAT_ABGR8888` format.
+
+```nim
+import figdraw
+import figdraw/vulkan/vulkan_context
+
+let ctx = newDmabufContext()
+defer:
+  ctx.releaseBackendResources()
+
+let renderer = newFigRenderer(ctx)
+var nodes = newRenders()
+discard nodes.addRoot(
+  0.ZLevel, Fig(kind: nkRectangle, screenBox: rect(0, 0, 200, 80), fill: rgba(26, 160, 94, 255))
+)
+renderer.renderFrame(nodes, vec2(640, 480))
+let frame = ctx.takeDmabufFrame()
+let info = frame.descriptor
+# Send info.fd via SCM_RIGHTS and send the dimensions, FourCC, modifier,
+# stride, and offset as metadata. Retain the frame until the consumer releases it.
+```
+
+`takeDmabufFrame()` waits for the GPU and returns one lease for the latest
+submitted frame. The descriptor borrows its FD from the lease. Call
+`frame.close()` on the renderer thread after the consumer has finished using
+the buffer, or drop the last reference on that thread. With both buffers at the
+current size leased, rendering raises `DmabufBusyError`. A resize allocates fresh
+buffers and outstanding descriptors keep their original dimensions and storage.
+
+The [GTK4 example](examples/vulkan_dmabuf_gtk.nim) starts a separate renderer
+process, passes a frame over a Unix socket, and imports it as a GTK texture.
+It requires GTK 4.14 or newer built with DMA-BUF support and a display that
+supports the exported format.
+
+```sh
+nim r -d:figdraw.vulkan examples/vulkan_dmabuf_gtk.nim
+```
+
 ### Software OpenGL
 
 Set `FIGDRAW_SOFTWARE_GL=1` before starting an application to request Mesa

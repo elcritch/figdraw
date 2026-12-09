@@ -17,6 +17,11 @@ import ./vulkan_resources
 import ./vulkan_utils
 import ./vulkan_versions
 
+when HasVulkanDmabuf:
+  import ./vulkan_dmabuf
+  export DmabufFrame, DmabufDescriptor, DmabufBusyError, DmabufUnavailableError
+  export vulkan_dmabuf.descriptor, vulkan_dmabuf.close
+
 export drawextras
 export vulkan_utils
 
@@ -62,6 +67,11 @@ when defined(linux) or defined(bsd):
   type LinuxSurfaceKind = enum
     linuxSurfaceXlib
     linuxSurfaceXcb
+
+when HasVulkanDmabuf:
+  type DmabufTarget = object
+    image: DmabufImage
+    framebuffer: VkFramebuffer
 
 type
   VSUniforms = object
@@ -166,6 +176,7 @@ type
 
     vk: VulkanDispatch
     instance: VkInstance
+    instanceApiVersion: uint32
     debugMessenger: VkDebugUtilsMessengerEXT
     validationErrors: Atomic[int]
     physicalDevice: VkPhysicalDevice
@@ -186,6 +197,14 @@ type
     presentMetalLayer: pointer
     when defined(linux) or defined(bsd):
       linuxSurfaceKind: LinuxSurfaceKind
+
+    targetImage: VkImage
+    targetFramebuffer: VkFramebuffer
+    when HasVulkanDmabuf:
+      dmabuf: bool
+      dmabufLimits: VkExtent3D
+      dmabufTargets: array[2, DmabufTarget]
+      dmabufFrameReady: bool
 
     surface: VkSurfaceKHR
     surfaceOwnedByContext: bool
@@ -272,6 +291,7 @@ const
   vkNullSwapchain = VkSwapchainKHR(0)
   vkNullRenderPass = VkRenderPass(0)
   vkNullFramebuffer = VkFramebuffer(0)
+  vkNullImage = VkImage(0)
   vkNullImageView = VkImageView(0)
   vkNullSampler = VkSampler(0)
   vkNullBuffer = VkBuffer(0)
@@ -308,6 +328,11 @@ proc validationErrorCount*(ctx: VulkanContext): int =
   ctx.validationErrors.load()
 
 proc ensureInstance*(ctx: VulkanContext)
+proc destroyGpu(ctx: VulkanContext)
+
+func usesDmabuf*(ctx: VulkanContext): bool {.inline.} =
+  ## Reports whether this context renders to exportable buffers.
+  when HasVulkanDmabuf: ctx.dmabuf else: false
 
 proc hasPresentTarget(ctx: VulkanContext): bool =
   ctx.presentTargetKind != presentTargetNone
@@ -1295,6 +1320,51 @@ proc createSwapchain(ctx: VulkanContext, width, height: int32) =
       presentMode = $config.presentMode,
       profile = $config.profile
 
+when HasVulkanDmabuf:
+  proc destroyDmabufTarget(ctx: VulkanContext, target: var DmabufTarget) =
+    if target.framebuffer != vkNullFramebuffer:
+      ctx.vk.vkDestroyFramebuffer(ctx.device, target.framebuffer, nil)
+    target = default(DmabufTarget)
+
+  proc acquireDmabufTarget(ctx: VulkanContext, width, height: int32) =
+    let extent = VkExtent2D(width: width.uint32, height: height.uint32)
+    if extent.width != ctx.targetExtent.width or extent.height != ctx.targetExtent.height:
+      if ctx.pipeline == vkNullPipeline or ctx.blurPipeline == vkNullPipeline:
+        ctx.createPipeline()
+        ctx.createBlurPipeline()
+      var targets: array[2, DmabufTarget]
+      defer:
+        for target in targets.mitems:
+          ctx.destroyDmabufTarget(target)
+      for target in targets.mitems:
+        target.image = newDmabufImage(ctx.vk, ctx.device, ctx.physicalDevice, extent)
+        let image = target.image.image
+        image.view = ctx.createImageView(
+          image.handle, DmabufFormat, VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT)
+        )
+        let info = newVkFramebufferCreateInfo(
+          renderPass = ctx.renderPass,
+          attachments = [image.view],
+          width = extent.width,
+          height = extent.height,
+          layers = 1,
+        )
+        checkVkResult ctx.vk.vkCreateFramebuffer(
+          ctx.device, info.addr, nil, target.framebuffer.addr
+        )
+      swap(ctx.dmabufTargets, targets)
+      ctx.targetExtent = extent
+
+    for index, target in ctx.dmabufTargets.pairs:
+      if not target.image.held:
+        ctx.acquiredImageIndex = index.uint32
+        ctx.targetImage = target.image.image.handle
+        ctx.targetFramebuffer = target.framebuffer
+        ctx.dmabufFrameReady = false
+        return
+    raise
+      newException(DmabufBusyError, "Both Vulkan DMA-BUF frames are held by consumers")
+
 proc recycleFrameResources(ctx: VulkanContext) =
   ## Called only after the preceding graphics submission has finished.
   ctx.frameImages.setLen(0)
@@ -1449,21 +1519,18 @@ proc recordAtlasUpload(ctx: VulkanContext, cmd: VkCommandBuffer) =
   ctx.atlasDirty = false
   ctx.atlasLayoutReady = true
 
-proc recordSwapchainReadback(ctx: VulkanContext) =
+proc recordTargetReadback(ctx: VulkanContext) =
   if not ctx.targetTransferSrcSupported:
     return
-  if ctx.swapchainImages.len == 0:
-    return
-
   let width = int32(ctx.targetExtent.width)
   let height = int32(ctx.targetExtent.height)
   if width <= 0 or height <= 0:
     return
 
-  let readbackBytes = VkDeviceSize(width * height * 4)
+  let readbackBytes = VkDeviceSize(width) * VkDeviceSize(height) * 4.VkDeviceSize
   ctx.ensureReadbackBuffer(readbackBytes)
 
-  let swapchainImage = ctx.swapchainImages[ctx.acquiredImageIndex.int]
+  let targetImage = ctx.targetImage
   var imageToTransfer = VkImageMemoryBarrier(
     sType: VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
     pNext: nil,
@@ -1473,7 +1540,7 @@ proc recordSwapchainReadback(ctx: VulkanContext) =
     newLayout: VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
     srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
     dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-    image: swapchainImage,
+    image: targetImage,
     subresourceRange: newVkImageSubresourceRange(
       aspectMask = VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
       baseMipLevel = 0,
@@ -1511,7 +1578,7 @@ proc recordSwapchainReadback(ctx: VulkanContext) =
     ),
   )
   ctx.vk.vkCmdCopyImageToBuffer(
-    ctx.commandBuffer, swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    ctx.commandBuffer, targetImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
     ctx.readbackBuffer.handle, 1, copyRegion.addr,
   )
 
@@ -1539,7 +1606,7 @@ proc recordSwapchainReadback(ctx: VulkanContext) =
     nil,
   )
 
-  var imageToPresent = VkImageMemoryBarrier(
+  var imageToAttachment = VkImageMemoryBarrier(
     sType: VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
     pNext: nil,
     srcAccessMask: VkAccessFlags(VK_ACCESS_TRANSFER_READ_BIT),
@@ -1550,7 +1617,7 @@ proc recordSwapchainReadback(ctx: VulkanContext) =
     newLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
     dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-    image: swapchainImage,
+    image: targetImage,
     subresourceRange: newVkImageSubresourceRange(
       aspectMask = VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
       baseMipLevel = 0,
@@ -1569,7 +1636,7 @@ proc recordSwapchainReadback(ctx: VulkanContext) =
     0,
     nil,
     1,
-    imageToPresent.addr,
+    imageToAttachment.addr,
   )
 
   ctx.readbackWidth = width
@@ -1653,7 +1720,9 @@ proc createInstanceWithFallback(ctx: VulkanContext): VkInstance =
     debug "Selected Linux Vulkan surface extension mode",
       linuxSurfaceKind = $ctx.linuxSurfaceKind
 
-  for apiVersion in instanceVersionAttempts(loaderApiVersion):
+  for apiVersion in instanceVersionAttempts(
+    loaderApiVersion, preferVulkan12 = ctx.usesDmabuf()
+  ):
     let appInfo = newVkApplicationInfo(
       pApplicationName = "figdraw-vulkan",
       applicationVersion = vkMakeVersion(0, 0, 1, 0),
@@ -1677,7 +1746,9 @@ proc createInstanceWithFallback(ctx: VulkanContext): VkInstance =
       debug "Creating Vulkan instance",
         requestedApiVersion = vulkanApiVersion(apiVersion),
         requestedExtensions = enabledExtNames
-      return ctx.vk.createInstance(instanceInfo)
+      result = ctx.vk.createInstance(instanceInfo)
+      ctx.instanceApiVersion = apiVersion
+      return
     except VulkanError as exc:
       if exc.res == VkErrorIncompatibleDriver and apiVersion != vkApiVersion1_0:
         warn "Vulkan instance creation failed; retrying with older API version",
@@ -1690,8 +1761,7 @@ proc createInstanceWithFallback(ctx: VulkanContext): VkInstance =
   )
 
 proc applyClipScissor(ctx: VulkanContext) =
-  if not ctx.commandRecording or ctx.swapchain == vkNullSwapchain or
-      not ctx.renderPassBegun:
+  if not ctx.commandRecording or not ctx.renderPassBegun:
     return
 
   let clipRect =
@@ -1718,11 +1788,13 @@ proc applyClipScissor(ctx: VulkanContext) =
   )
   ctx.vk.vkCmdSetScissor(ctx.commandBuffer, 0, 1, scissor.addr)
 
-proc transitionSwapchain(
+proc transitionTarget(
     ctx: VulkanContext,
     oldLayout, newLayout: VkImageLayout,
     srcStage, dstStage: VkPipelineStageFlags,
     srcAccess, dstAccess: VkAccessFlags,
+    srcQueue = VK_QUEUE_FAMILY_IGNORED,
+    dstQueue = VK_QUEUE_FAMILY_IGNORED,
 ) =
   var barrier = VkImageMemoryBarrier(
     sType: VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -1730,9 +1802,9 @@ proc transitionSwapchain(
     dstAccessMask: dstAccess,
     oldLayout: oldLayout,
     newLayout: newLayout,
-    srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-    dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-    image: ctx.swapchainImages[ctx.acquiredImageIndex.int],
+    srcQueueFamilyIndex: srcQueue,
+    dstQueueFamilyIndex: dstQueue,
+    image: ctx.targetImage,
     subresourceRange: newVkImageSubresourceRange(
       aspectMask = VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
       baseMipLevel = 0,
@@ -1801,7 +1873,7 @@ proc transitionOpacityTarget(ctx: VulkanContext, index: int, layout: VkImageLayo
   target.layout = layout
 
 proc beginRenderPassIfNeeded(ctx: VulkanContext) =
-  if not ctx.commandRecording or ctx.swapchain == vkNullSwapchain or ctx.renderPassBegun:
+  if not ctx.commandRecording or ctx.renderPassBegun:
     return
 
   let renderPassInfo = VkRenderPassBeginInfo(
@@ -1810,7 +1882,7 @@ proc beginRenderPassIfNeeded(ctx: VulkanContext) =
     renderPass: ctx.renderPass,
     framebuffer:
       if ctx.opacityGroups.len == 0:
-        ctx.swapchainFramebuffers[ctx.acquiredImageIndex.int]
+        ctx.targetFramebuffer
       else:
         ctx.opacityTargets[ctx.opacityGroups.len - 1].framebuffer,
     renderArea:
@@ -1852,8 +1924,7 @@ proc beginRenderPassIfNeeded(ctx: VulkanContext) =
       clearValue: clearValue,
     )
     var clearRect = VkClearRect(
-      rect:
-        newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.targetExtent),
+      rect: newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.targetExtent),
       baseArrayLayer: 0,
       layerCount: 1,
     )
@@ -1884,7 +1955,7 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
 
   let devices = ctx.vk.enumeratePhysicalDevices(ctx.instance)
   debug "Enumerated Vulkan physical devices", deviceCount = devices.len
-  if devices.len == 0:
+  if devices.len == 0 and not ctx.usesDmabuf():
     raise newException(ValueError, "No Vulkan physical devices found")
 
   var wantPresent = ctx.hasPresentTarget()
@@ -1919,6 +1990,13 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
       if support.formats.len == 0 or support.presentModes.len == 0:
         continue
 
+    when HasVulkanDmabuf:
+      if ctx.dmabuf:
+        let limits = dmabufImageLimits(ctx.vk, device, ctx.instanceApiVersion)
+        if limits.width == 0 or limits.height == 0:
+          continue
+        ctx.dmabufLimits = limits
+
     ctx.physicalDevice = device
     selectedQueues = queues
     info "Selected Vulkan physical device",
@@ -1946,6 +2024,11 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
       break
 
   if ctx.physicalDevice == vkNullPhysicalDevice:
+    when HasVulkanDmabuf:
+      if ctx.dmabuf:
+        raise newException(
+          DmabufUnavailableError, "No Vulkan device can export a linear RGBA DMA-BUF"
+        )
     raise newException(ValueError, "No suitable Vulkan physical device found")
 
   ctx.uniformAlignment = max(
@@ -1978,11 +2061,19 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
       )
     )
 
-  let deviceExtensions =
-    if wantPresent:
-      @[VkKhrSwapchainExtensionName.cstring]
-    else:
-      @[]
+  var extensionNames: seq[string]
+  if wantPresent:
+    extensionNames.add(VkKhrSwapchainExtensionName)
+  when HasVulkanDmabuf:
+    if ctx.dmabuf:
+      let deviceApiVersion =
+        ctx.vk.getPhysicalDeviceProperties(ctx.physicalDevice).apiVersion
+      extensionNames.add(
+        dmabufDeviceExtensions(min(ctx.instanceApiVersion, deviceApiVersion))
+      )
+  var deviceExtensions: seq[cstring]
+  for name in extensionNames:
+    deviceExtensions.add(name.cstring)
 
   let deviceInfo = newVkDeviceCreateInfo(
     queueCreateInfos = queueCreateInfos,
@@ -1991,6 +2082,15 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
     enabledFeatures = [],
   )
   ctx.device = ctx.vk.createDevice(ctx.physicalDevice, deviceInfo)
+  when HasVulkanDmabuf:
+    if ctx.dmabuf:
+      ctx.vk.vkGetMemoryFdKHR = cast[typeof(ctx.vk.vkGetMemoryFdKHR)](ctx.vk.vkGetDeviceProcAddr(
+        ctx.device, "vkGetMemoryFdKHR"
+      ))
+      if ctx.vk.vkGetMemoryFdKHR == nil:
+        raise newException(
+          DmabufUnavailableError, "Vulkan DMA-BUF export entry point is unavailable"
+        )
   ctx.queue = ctx.vk.getDeviceQueue(ctx.device, ctx.queueFamily, 0)
   ctx.presentQueue =
     if wantPresent:
@@ -2011,10 +2111,11 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
   )
   ctx.commandBuffer = ctx.vk.allocateCommandBuffers(ctx.device, cmdAlloc)
 
-  let semaphoreInfo = newVkSemaphoreCreateInfo()
-  checkVkResult ctx.vk.vkCreateSemaphore(
-    ctx.device, semaphoreInfo.addr, nil, ctx.imageAvailableSemaphore.addr
-  )
+  if not ctx.usesDmabuf():
+    let semaphoreInfo = newVkSemaphoreCreateInfo()
+    checkVkResult ctx.vk.vkCreateSemaphore(
+      ctx.device, semaphoreInfo.addr, nil, ctx.imageAvailableSemaphore.addr
+    )
   let fenceInfo =
     newVkFenceCreateInfo(flags = VkFenceCreateFlags(VK_FENCE_CREATE_SIGNALED_BIT))
   checkVkResult ctx.vk.vkCreateFence(
@@ -3501,9 +3602,7 @@ method drawBackdropBlur*(
     return
   if blurRadius <= 0.0'f32 or rect.w <= 0.0'f32 or rect.h <= 0.0'f32:
     return
-  if not ctx.commandRecording or ctx.swapchain == vkNullSwapchain:
-    return
-  if ctx.acquiredImageIndex.int >= ctx.swapchainImages.len:
+  if not ctx.commandRecording:
     return
 
   ctx.flush()
@@ -3581,9 +3680,9 @@ method drawBackdropBlur*(
     backdropToTransfer.addr,
   )
 
-  let swapchainImage =
+  let targetImage =
     if ctx.opacityGroups.len == 0:
-      ctx.swapchainImages[ctx.acquiredImageIndex.int]
+      ctx.targetImage
     else:
       ctx.opacityTargets[ctx.opacityGroups.len - 1].image.handle
   var swapchainToTransfer = VkImageMemoryBarrier(
@@ -3595,7 +3694,7 @@ method drawBackdropBlur*(
     newLayout: VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
     srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
     dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-    image: swapchainImage,
+    image: targetImage,
     subresourceRange: newVkImageSubresourceRange(
       aspectMask = VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
       baseMipLevel = 0,
@@ -3637,7 +3736,7 @@ method drawBackdropBlur*(
     ),
   )
   ctx.vk.vkCmdCopyImage(
-    ctx.commandBuffer, swapchainImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    ctx.commandBuffer, targetImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
     ctx.backdropImage.handle, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, copyRegion.addr,
   )
 
@@ -3683,7 +3782,7 @@ method drawBackdropBlur*(
     newLayout: VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
     dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-    image: swapchainImage,
+    image: targetImage,
     subresourceRange: newVkImageSubresourceRange(
       aspectMask = VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
       baseMipLevel = 0,
@@ -3881,6 +3980,39 @@ when defined(macosx):
     )
     checkVkResult ctx.vk.vkQueueSubmit(ctx.queue, 1, submitInfo.addr, ctx.inFlightFence)
 
+proc acquireSwapchainImage(ctx: VulkanContext): bool =
+  let acquireResult = ctx.vk.vkAcquireNextImageKHR(
+    ctx.device,
+    ctx.swapchain,
+    high(uint64),
+    ctx.imageAvailableSemaphore,
+    VkFence(0),
+    ctx.acquiredImageIndex.addr,
+  )
+  if acquireResult == VkErrorOutOfDateKhr:
+    ctx.swapchainOutOfDate = true
+    debug "Acquire returned out-of-date", result = $acquireResult
+    return false
+  for retired in ctx.retiredSwapchains.mitems:
+    if retired.replacementSwapchain == ctx.swapchain and
+        retired.replacementImage == ctx.acquiredImageIndex.int:
+      # Submission waits on this acquire. Its fence will prove that the
+      # presentation which followed all retired swapchains has finished.
+      retired.awaitingFrameFence = true
+  if acquireResult == VkSuboptimalKhr:
+    ctx.swapchainOutOfDate = true
+    debug "Acquire returned suboptimal", result = $acquireResult
+    when defined(macosx):
+      ctx.consumeAcquiredImage()
+      return false
+  else:
+    checkVkResult acquireResult
+  checkVkResult ctx.vk.vkResetFences(ctx.device, 1, ctx.inFlightFence.addr)
+
+  ctx.targetImage = ctx.swapchainImages[ctx.acquiredImageIndex.int]
+  ctx.targetFramebuffer = ctx.swapchainFramebuffers[ctx.acquiredImageIndex.int]
+  result = true
+
 proc beginFrame*(
     ctx: VulkanContext,
     frameSize: Vec2,
@@ -3889,7 +4021,6 @@ proc beginFrame*(
     clearMainColor: Color = whiteColor,
 ) =
   assert ctx.frameBegun == false, "ctx.beginFrame has already been called."
-  ctx.frameBegun = true
   ctx.commandRecording = false
   ctx.renderPassBegun = false
   ctx.maskBegun = false
@@ -3909,6 +4040,19 @@ proc beginFrame*(
 
   ctx.ensureGpuRuntime()
 
+  when HasVulkanDmabuf:
+    if ctx.dmabuf:
+      if not (
+        frameSize.x >= 1 and frameSize.y >= 1 and
+        frameSize.x.float64 <= ctx.dmabufLimits.width.float64 and
+        frameSize.y.float64 <= ctx.dmabufLimits.height.float64
+      ):
+        raise
+          newException(ValueError, "Frame size is outside Vulkan DMA-BUF image limits")
+      let clear = ctx.frameClearColor
+      ctx.frameClearColor =
+        color(clear.r * clear.a, clear.g * clear.a, clear.b * clear.a, clear.a)
+
   let width = max(1, frameSize.x.int32)
   let height = max(1, frameSize.y.int32)
   # Pipeline and target recreation must wait until the previous frame has
@@ -3916,48 +4060,26 @@ proc beginFrame*(
   checkVkResult ctx.vk.vkWaitForFences(
     ctx.device, 1, ctx.inFlightFence.addr, VkBool32(VkTrue), high(uint64)
   )
-  ctx.ensureSwapchain(width, height)
-  if ctx.swapchain == vkNullSwapchain:
+  when HasVulkanDmabuf:
+    if ctx.dmabuf:
+      ctx.acquireDmabufTarget(width, height)
+  if not ctx.usesDmabuf():
+    ctx.ensureSwapchain(width, height)
+
+  ctx.frameBegun = true
+  if not ctx.usesDmabuf() and ctx.swapchain == vkNullSwapchain:
     return
   ctx.recycleFrameResources()
   for target in ctx.opacityTargets:
-    if target.width != ctx.targetExtent.width or
-        target.height != ctx.targetExtent.height or
+    if target.width != ctx.targetExtent.width or target.height != ctx.targetExtent.height or
         target.format != ctx.targetFormat:
       ctx.destroyOpacityTargets()
       break
   ctx.destroyRetiredSwapchains(onlyCompleted = true)
-  ctx.ensureBackdropImage(
-    ctx.targetExtent.width.int32, ctx.targetExtent.height.int32
-  )
+  ctx.ensureBackdropImage(ctx.targetExtent.width.int32, ctx.targetExtent.height.int32)
 
-  let acquireResult = ctx.vk.vkAcquireNextImageKHR(
-    ctx.device,
-    ctx.swapchain,
-    high(uint64),
-    ctx.imageAvailableSemaphore,
-    VkFence(0),
-    ctx.acquiredImageIndex.addr,
-  )
-  if acquireResult == VkErrorOutOfDateKhr:
-    ctx.swapchainOutOfDate = true
-    debug "Acquire returned out-of-date", result = $acquireResult
+  if not ctx.usesDmabuf() and not ctx.acquireSwapchainImage():
     return
-  for retired in ctx.retiredSwapchains.mitems:
-    if retired.replacementSwapchain == ctx.swapchain and
-        retired.replacementImage == ctx.acquiredImageIndex.int:
-      # Submission waits on this acquire. Its fence will prove that the
-      # presentation which followed all retired swapchains has finished.
-      retired.awaitingFrameFence = true
-  if acquireResult == VkSuboptimalKhr:
-    ctx.swapchainOutOfDate = true
-    debug "Acquire returned suboptimal", result = $acquireResult
-    when defined(macosx):
-      ctx.consumeAcquiredImage()
-      return
-  else:
-    checkVkResult acquireResult
-  checkVkResult ctx.vk.vkResetFences(ctx.device, 1, ctx.inFlightFence.addr)
 
   checkVkResult ctx.vk.vkResetCommandBuffer(
     ctx.commandBuffer, 0.VkCommandBufferResetFlags
@@ -3997,15 +4119,26 @@ proc beginFrame*(
       barrier.addr,
     )
     ctx.backdropLayoutReady = true
-  ctx.transitionSwapchain(
-    VK_IMAGE_LAYOUT_UNDEFINED,
-    VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-    VkPipelineStageFlags(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
-    VkPipelineStageFlags(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT),
-    0.VkAccessFlags,
-    VkAccessFlags(
-      VK_ACCESS_COLOR_ATTACHMENT_READ_BIT or VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
-    ),
+  let colorStage = VkPipelineStageFlags(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT)
+  let colorAccess = VkAccessFlags(
+    VK_ACCESS_COLOR_ATTACHMENT_READ_BIT or VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
+  )
+  when HasVulkanDmabuf:
+    if ctx.dmabuf and ctx.dmabufTargets[ctx.acquiredImageIndex.int].image.foreignOwned:
+      ctx.transitionTarget(
+        VK_IMAGE_LAYOUT_GENERAL,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VkPipelineStageFlags(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT),
+        colorStage,
+        0.VkAccessFlags,
+        colorAccess,
+        VK_QUEUE_FAMILY_FOREIGN_EXT,
+        ctx.queueFamily,
+      )
+      return
+  ctx.transitionTarget(
+    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, colorStage,
+    colorStage, 0.VkAccessFlags, colorAccess,
   )
 
 method beginFrame*(
@@ -4026,6 +4159,51 @@ method finishPendingFrames*(ctx: VulkanContext) =
   if ctx.device != vkNullDevice:
     checkVkResult ctx.vk.vkDeviceWaitIdle(ctx.device)
 
+when HasVulkanDmabuf:
+  proc submitDmabufFrame(ctx: VulkanContext) =
+    ctx.transitionTarget(
+      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+      VK_IMAGE_LAYOUT_GENERAL,
+      VkPipelineStageFlags(
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT or VK_PIPELINE_STAGE_TRANSFER_BIT
+      ),
+      VkPipelineStageFlags(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT),
+      VkAccessFlags(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT or VK_ACCESS_TRANSFER_READ_BIT),
+      0.VkAccessFlags,
+      ctx.queueFamily,
+      VK_QUEUE_FAMILY_FOREIGN_EXT,
+    )
+    checkVkResult ctx.vk.vkEndCommandBuffer(ctx.commandBuffer)
+    let submitInfo = newVkSubmitInfo(
+      waitSemaphores = [],
+      waitDstStageMask = [],
+      commandBuffers = [ctx.commandBuffer],
+      signalSemaphores = [],
+    )
+    checkVkResult ctx.vk.vkResetFences(ctx.device, 1, ctx.inFlightFence.addr)
+    let submitted =
+      ctx.vk.vkQueueSubmit(ctx.queue, 1, submitInfo.addr, ctx.inFlightFence)
+    if submitted != VkSuccess:
+      # The fence was reset, but the queue owns no work that could signal it.
+      ctx.destroyGpu()
+      checkVkResult submitted
+    ctx.dmabufTargets[ctx.acquiredImageIndex.int].image.foreignOwned = true
+    ctx.dmabufFrameReady = true
+    ctx.commandRecording = false
+
+  proc takeDmabufFrame*(ctx: VulkanContext): DmabufFrame =
+    ## Waits for the latest submitted DMA-BUF frame and takes its lease.
+    ## Take it once after endFrame and before beginning another frame.
+    if not ctx.dmabuf or not ctx.dmabufFrameReady or ctx.frameBegun:
+      raise newException(ValueError, "No submitted Vulkan DMA-BUF frame is available")
+    checkVkResult ctx.vk.vkWaitForFences(
+      ctx.device, 1, ctx.inFlightFence.addr, VkBool32(VkTrue), high(uint64)
+    )
+    result = exportFrame(
+      ctx.vk, ctx.device, ctx.dmabufTargets[ctx.acquiredImageIndex.int].image
+    )
+    ctx.dmabufFrameReady = false
+
 method endFrame*(ctx: VulkanContext) =
   assert ctx.frameBegun == true, "ctx.beginFrame was not called first."
   assert ctx.opacityGroups.len == 0, "Not all opacity groups have been ended."
@@ -4033,7 +4211,7 @@ method endFrame*(ctx: VulkanContext) =
   assert ctx.rectMaskStack.len == 0, "Not all rect masks have been popped."
   ctx.frameBegun = false
 
-  if ctx.swapchain == vkNullSwapchain or not ctx.commandRecording:
+  if not ctx.commandRecording:
     return
 
   ctx.flush()
@@ -4043,10 +4221,14 @@ method endFrame*(ctx: VulkanContext) =
     ctx.renderPassBegun = false
   when UseVulkanReadback:
     ctx.readbackReady = false
-    ctx.recordSwapchainReadback()
+    ctx.recordTargetReadback()
   else:
     ctx.readbackReady = false
-  ctx.transitionSwapchain(
+  when HasVulkanDmabuf:
+    if ctx.dmabuf:
+      ctx.submitDmabufFrame()
+      return
+  ctx.transitionTarget(
     VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
     VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
     VkPipelineStageFlags(
@@ -4120,6 +4302,11 @@ proc destroyGpu(ctx: VulkanContext) =
     ctx.commandPool = vkNullCommandPool
     ctx.commandBuffer = vkNullCommandBuffer
 
+  when HasVulkanDmabuf:
+    for target in ctx.dmabufTargets.mitems:
+      ctx.destroyDmabufTarget(target)
+    ctx.dmabufFrameReady = false
+    ctx.dmabufLimits = default(VkExtent3D)
   ctx.destroySwapchain()
   ctx.destroyRetiredSwapchains()
   ctx.destroyPipelineObjects()
@@ -4176,13 +4363,18 @@ proc destroyGpu(ctx: VulkanContext) =
     ctx.instance = vkNullInstance
   ctx.vk = nil
 
+  ctx.physicalDevice = vkNullPhysicalDevice
+  ctx.targetImage = vkNullImage
+  ctx.targetFramebuffer = vkNullFramebuffer
+  ctx.targetExtent = default(VkExtent2D)
   ctx.gpuReady = false
+  ctx.frameBegun = false
   ctx.presentReady = false
   ctx.commandRecording = false
   ctx.renderPassBegun = false
   ctx.frameNeedsClear = false
   ctx.swapchainOutOfDate = false
-  ctx.targetTransferSrcSupported = false
+  ctx.targetTransferSrcSupported = ctx.usesDmabuf()
   ctx.swapchainRequestedWidth = 0
   ctx.swapchainRequestedHeight = 0
   ctx.atlasLayoutReady = false
@@ -4335,6 +4527,26 @@ proc newContext*(
   result.frameNeedsClear = false
   result.frameClearColor = rgba(0, 0, 0, 255).color
 
+when HasVulkanDmabuf:
+  proc newDmabufContext*(atlasSize = 1024, pixelScale = 1.0): VulkanContext =
+    ## Creates a headless Vulkan renderer with two exportable RGBA buffers.
+    ## If both are leased, beginFrame raises DmabufBusyError until one is released.
+    ## Raises DmabufUnavailableError when no Vulkan device supports the format.
+    result = newContext(atlasSize = atlasSize, pixelScale = pixelScale)
+    result.dmabuf = true
+    result.targetFormat = DmabufFormat
+    result.targetTransferSrcSupported = true
+    try:
+      result.ensureGpuRuntime()
+    except CatchableError:
+      result.destroyGpu()
+      raise
+
+proc requireWindowTarget(ctx: VulkanContext) =
+  if ctx.usesDmabuf():
+    raise
+      newException(ValueError, "A Vulkan DMA-BUF context cannot use a window surface")
+
 method translate*(ctx: VulkanContext, v: Vec2) =
   ctx.mat = ctx.mat * translate(vec3(v))
 
@@ -4427,6 +4639,7 @@ proc vulkanDriverInfo*(ctx: VulkanContext): VulkanDriverInfo =
   ctx.driverInfo
 
 method setPresentXlibTarget*(ctx: VulkanContext, display: pointer, window: uint64) =
+  ctx.requireWindowTarget()
   ctx.clearPresentTarget()
   ctx.presentTargetKind = presentTargetXlib
   ctx.instanceSurfaceHint = presentTargetXlib
@@ -4434,6 +4647,7 @@ method setPresentXlibTarget*(ctx: VulkanContext, display: pointer, window: uint6
   ctx.presentXlibWindow = window
 
 proc setPresentWaylandTarget*(ctx: VulkanContext, display: pointer, surface: pointer) =
+  ctx.requireWindowTarget()
   if display.isNil or surface.isNil:
     raise newException(ValueError, "Wayland Vulkan display or surface handle is nil")
   ctx.clearPresentTarget()
@@ -4443,6 +4657,7 @@ proc setPresentWaylandTarget*(ctx: VulkanContext, display: pointer, surface: poi
   ctx.presentWaylandSurface = surface
 
 method setPresentWin32Target*(ctx: VulkanContext, hinstance: pointer, hwnd: pointer) =
+  ctx.requireWindowTarget()
   ctx.clearPresentTarget()
   ctx.presentTargetKind = presentTargetWin32
   ctx.instanceSurfaceHint = presentTargetWin32
@@ -4450,12 +4665,15 @@ method setPresentWin32Target*(ctx: VulkanContext, hinstance: pointer, hwnd: poin
   ctx.presentWin32Hwnd = hwnd
 
 proc setPresentMetalLayer*(ctx: VulkanContext, layer: pointer) =
+  ctx.requireWindowTarget()
   ctx.clearPresentTarget()
   ctx.presentTargetKind = presentTargetMetal
   ctx.instanceSurfaceHint = presentTargetMetal
   ctx.presentMetalLayer = layer
 
 proc setInstanceSurfaceHint*(ctx: VulkanContext, target: PresentTargetKind) =
+  if target != presentTargetNone:
+    ctx.requireWindowTarget()
   if ctx.gpuReady:
     raise newException(
       ValueError, "Cannot change Vulkan surface hint after GPU runtime init"
@@ -4494,6 +4712,7 @@ proc setExternalSurface*(
     target: PresentTargetKind,
     ownedByContext = false,
 ) =
+  ctx.requireWindowTarget()
   if cast[uint64](surface) == 0:
     raise newException(ValueError, "External Vulkan surface handle is zero")
   ctx.clearPresentTarget()

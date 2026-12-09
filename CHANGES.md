@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add headless Vulkan DMA-BUF export on Linux and FreeBSD. A frame lease
+  supplies its FD and image layout and holds the buffer until the consumer
+  releases it. The GTK4 example demonstrates cross-process rendering.
+
 ## 0.52.2
 
 - Standard text positioning also snaps glyphs to device pixels, on every

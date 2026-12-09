@@ -68,7 +68,16 @@ proc vkGetInstanceProcAddrNative*(instance: VkInstance, pName: cstring): pointer
     getProc = vulkanGetInstanceProcAddr
   getProc(instance, pName)
 
+const HasVulkanDmabuf* =
+  (defined(linux) or defined(freebsd)) and not defined(emscripten)
+
 type VulkanDispatch* = ref object
+  when HasVulkanDmabuf:
+    vkGetDeviceProcAddr*: typeof(vkGetDeviceProcAddr)
+    vkGetImageSubresourceLayout*: typeof(vkGetImageSubresourceLayout)
+    vkGetMemoryFdKHR*: typeof(vkGetMemoryFdKHR)
+    vkGetPhysicalDeviceImageFormatProperties2*:
+      typeof(vkGetPhysicalDeviceImageFormatProperties2)
   vkAcquireNextImageKHR*: typeof(vkAcquireNextImageKHR)
   vkAllocateCommandBuffers*: typeof(vkAllocateCommandBuffers)
   vkAllocateDescriptorSets*: typeof(vkAllocateDescriptorSets)
