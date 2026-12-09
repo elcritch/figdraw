@@ -13,7 +13,20 @@ const mixedSvg = """
 </svg>
 """
 
+proc prepareMixedSvg(destination: ptr PreparedSvgMtsdfResource) {.thread.} =
+  destination[] = prepareSvgMtsdfResource(mixedSvg)
+
 suite "SVG drawing layers":
+  test "installs SVG layers prepared on another thread":
+    var prepared: PreparedSvgMtsdfResource
+    var worker: Thread[ptr PreparedSvgMtsdfResource]
+    createThread(worker, prepareMixedSvg, addr prepared)
+    joinThread(worker)
+    let svg = installSvgMtsdfResource(move prepared)
+    check svg.elementCount == 3
+    check svg.layers[0].kind == slkMtsdfFill
+    check not svg.layers[0].image.isNil
+
   test "shapes SVG text and preserves its baseline, width and paint order":
     let markup = """
 <svg viewBox="0 0 160 60">

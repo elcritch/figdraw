@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.52.3
+
+- SVG geometry and pixels can be prepared on a worker before the drawing thread installs the image and font references.
+
 ## 0.52.2
 
 - Standard text positioning also snaps glyphs to device pixels, on every
