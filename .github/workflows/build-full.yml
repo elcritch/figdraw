@@ -448,7 +448,12 @@ jobs:
         done
 
     - name: Install native build dependencies
-      run: atlas install --features:siwin,sharedlib
+      run: |
+        # Atlas inspects the Binny commit from Sigils 0.39.0's optional feature.
+        # That commit is retained by Binny's pull request ref after its branch was deleted.
+        git clone https://github.com/elcritch/binny deps/binny
+        git -C deps/binny fetch --no-tags origin c8fc9461f3f4df90e42434d6d6129014e42448c4
+        atlas install --features:siwin,sharedlib
 
     - name: Build and stage native dynamic library
       run: nim build_dynlib
