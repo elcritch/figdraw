@@ -194,12 +194,12 @@ type
     swapchainViews: seq[VkImageView]
     swapchainFramebuffers: seq[VkFramebuffer]
     retiredSwapchains: seq[RetiredSwapchain]
-    swapchainFormat: VkFormat
-    swapchainExtent: VkExtent2D
+    targetFormat: VkFormat
+    targetExtent: VkExtent2D
     swapchainRequestedWidth: int32
     swapchainRequestedHeight: int32
     swapchainOutOfDate: bool
-    swapchainTransferSrcSupported: bool
+    targetTransferSrcSupported: bool
     requestedSwapchainProfile: VulkanSwapchainProfile
     activeSwapchainProfile: VulkanSwapchainProfile
     driverInfo: VulkanDriverInfo
@@ -599,8 +599,8 @@ proc ensureBackdropImage(ctx: VulkanContext, width, height: int32) =
   let w = max(1'i32, width)
   let h = max(1'i32, height)
   let backdropFormat =
-    if ctx.swapchainFormat != VK_FORMAT_UNDEFINED:
-      ctx.swapchainFormat
+    if ctx.targetFormat != VK_FORMAT_UNDEFINED:
+      ctx.targetFormat
     else:
       VK_FORMAT_B8G8R8A8_UNORM
   if not ctx.backdropImage.isNilOrEmpty and ctx.backdropImage.view != vkNullImageView and
@@ -726,12 +726,12 @@ proc destroyOpacityTargets(ctx: VulkanContext) =
   ctx.opacityTargets.setLen(0)
 
 proc ensureOpacityTarget(ctx: VulkanContext, depth: int) =
-  let extent = ctx.swapchainExtent
+  let extent = ctx.targetExtent
   if depth >= ctx.opacityTargets.len:
     ctx.opacityTargets.setLen(depth + 1)
   var target = addr ctx.opacityTargets[depth]
   if not target.image.isNilOrEmpty and target.width == extent.width and
-      target.height == extent.height and target.format == ctx.swapchainFormat:
+      target.height == extent.height and target.format == ctx.targetFormat:
     return
   if target.framebuffer != vkNullFramebuffer:
     ctx.vk.vkDestroyFramebuffer(ctx.device, target.framebuffer, nil)
@@ -739,7 +739,7 @@ proc ensureOpacityTarget(ctx: VulkanContext, depth: int) =
   target.image = ctx.createImage(
     width = extent.width,
     height = extent.height,
-    format = ctx.swapchainFormat,
+    format = ctx.targetFormat,
     tiling = VK_IMAGE_TILING_OPTIMAL,
     usage = VkImageUsageFlags(
       VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT or
@@ -749,7 +749,7 @@ proc ensureOpacityTarget(ctx: VulkanContext, depth: int) =
   )
   target.width = extent.width
   target.height = extent.height
-  target.format = ctx.swapchainFormat
+  target.format = ctx.targetFormat
   target.layout = VK_IMAGE_LAYOUT_UNDEFINED
   let info = newVkFramebufferCreateInfo(
     renderPass = ctx.renderPass,
@@ -909,7 +909,7 @@ proc createPipeline(ctx: VulkanContext) =
 
   var colorAttachment = VkAttachmentDescription(
     flags: 0.VkAttachmentDescriptionFlags,
-    format: ctx.swapchainFormat,
+    format: ctx.targetFormat,
     samples: VK_SAMPLE_COUNT_1_BIT,
     loadOp: VK_ATTACHMENT_LOAD_OP_LOAD,
     storeOp: VK_ATTACHMENT_STORE_OP_STORE,
@@ -1180,7 +1180,7 @@ proc createSwapchain(ctx: VulkanContext, width, height: int32) =
     replacingSwapchain = ctx.swapchain != vkNullSwapchain
     oldSwapchain = ctx.swapchain
     pipelineNeedsRecreate =
-      ctx.swapchainFormat != config.surfaceFormat.format or
+      ctx.targetFormat != config.surfaceFormat.format or
       ctx.renderPass == vkNullRenderPass or ctx.pipeline == vkNullPipeline or
       ctx.pipelineLayout == vkNullPipelineLayout or
       ctx.blurRenderPass == vkNullRenderPass or ctx.blurPipeline == vkNullPipeline or
@@ -1192,7 +1192,7 @@ proc createSwapchain(ctx: VulkanContext, width, height: int32) =
     else:
       @[]
 
-  ctx.swapchainTransferSrcSupported = config.transferSrcEnabled
+  ctx.targetTransferSrcSupported = config.transferSrcEnabled
   if not config.transferSrcEnabled:
     warn "Vulkan swapchain does not support transfer src; readPixels disabled"
 
@@ -1255,8 +1255,8 @@ proc createSwapchain(ctx: VulkanContext, width, height: int32) =
       VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
     )
 
-  ctx.swapchainFormat = config.surfaceFormat.format
-  ctx.swapchainExtent = config.extent
+  ctx.targetFormat = config.surfaceFormat.format
+  ctx.targetExtent = config.extent
   ctx.swapchainRequestedWidth = width
   ctx.swapchainRequestedHeight = height
   ctx.swapchainOutOfDate = false
@@ -1270,8 +1270,8 @@ proc createSwapchain(ctx: VulkanContext, width, height: int32) =
     let info = newVkFramebufferCreateInfo(
       renderPass = ctx.renderPass,
       attachments = [ctx.swapchainViews[i]],
-      width = ctx.swapchainExtent.width,
-      height = ctx.swapchainExtent.height,
+      width = ctx.targetExtent.width,
+      height = ctx.targetExtent.height,
       layers = 1,
     )
     checkVkResult ctx.vk.vkCreateFramebuffer(
@@ -1280,18 +1280,18 @@ proc createSwapchain(ctx: VulkanContext, width, height: int32) =
 
   if replacingSwapchain:
     debug "Recreated Vulkan swapchain",
-      width = int(ctx.swapchainExtent.width),
-      height = int(ctx.swapchainExtent.height),
+      width = int(ctx.targetExtent.width),
+      height = int(ctx.targetExtent.height),
       imageCount = ctx.swapchainImages.len,
-      format = $ctx.swapchainFormat,
+      format = $ctx.targetFormat,
       presentMode = $config.presentMode,
       profile = $config.profile
   else:
     info "Created Vulkan swapchain",
-      width = int(ctx.swapchainExtent.width),
-      height = int(ctx.swapchainExtent.height),
+      width = int(ctx.targetExtent.width),
+      height = int(ctx.targetExtent.height),
       imageCount = ctx.swapchainImages.len,
-      format = $ctx.swapchainFormat,
+      format = $ctx.targetFormat,
       presentMode = $config.presentMode,
       profile = $config.profile
 
@@ -1450,13 +1450,13 @@ proc recordAtlasUpload(ctx: VulkanContext, cmd: VkCommandBuffer) =
   ctx.atlasLayoutReady = true
 
 proc recordSwapchainReadback(ctx: VulkanContext) =
-  if not ctx.swapchainTransferSrcSupported:
+  if not ctx.targetTransferSrcSupported:
     return
   if ctx.swapchainImages.len == 0:
     return
 
-  let width = int32(ctx.swapchainExtent.width)
-  let height = int32(ctx.swapchainExtent.height)
+  let width = int32(ctx.targetExtent.width)
+  let height = int32(ctx.targetExtent.height)
   if width <= 0 or height <= 0:
     return
 
@@ -1507,7 +1507,7 @@ proc recordSwapchainReadback(ctx: VulkanContext) =
     ),
     imageOffset: newVkOffset3D(x = 0, y = 0, z = 0),
     imageExtent: newVkExtent3D(
-      width = ctx.swapchainExtent.width, height = ctx.swapchainExtent.height, depth = 1
+      width = ctx.targetExtent.width, height = ctx.targetExtent.height, depth = 1
     ),
   )
   ctx.vk.vkCmdCopyImageToBuffer(
@@ -1700,8 +1700,8 @@ proc applyClipScissor(ctx: VulkanContext) =
     else:
       ctx.fullFrameRect()
 
-  let maxW = max(0'i32, ctx.swapchainExtent.width.int32)
-  let maxH = max(0'i32, ctx.swapchainExtent.height.int32)
+  let maxW = max(0'i32, ctx.targetExtent.width.int32)
+  let maxH = max(0'i32, ctx.targetExtent.height.int32)
 
   var x0 = clamp(floor(clipRect.x).int32, 0'i32, maxW)
   var y0 = clamp(floor(clipRect.y).int32, 0'i32, maxH)
@@ -1814,7 +1814,7 @@ proc beginRenderPassIfNeeded(ctx: VulkanContext) =
       else:
         ctx.opacityTargets[ctx.opacityGroups.len - 1].framebuffer,
     renderArea:
-      newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.swapchainExtent),
+      newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.targetExtent),
     clearValueCount: 0,
     pClearValues: nil,
   )
@@ -1826,15 +1826,15 @@ proc beginRenderPassIfNeeded(ctx: VulkanContext) =
   let viewport = newVkViewport(
     x = 0,
     y = 0,
-    width = ctx.swapchainExtent.width.float32,
-    height = ctx.swapchainExtent.height.float32,
+    width = ctx.targetExtent.width.float32,
+    height = ctx.targetExtent.height.float32,
     minDepth = 0,
     maxDepth = 1,
   )
   ctx.vk.vkCmdSetViewport(ctx.commandBuffer, 0, 1, viewport.addr)
 
   var fullScissor =
-    newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.swapchainExtent)
+    newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.targetExtent)
   ctx.vk.vkCmdSetScissor(ctx.commandBuffer, 0, 1, fullScissor.addr)
 
   if ctx.frameNeedsClear:
@@ -1853,7 +1853,7 @@ proc beginRenderPassIfNeeded(ctx: VulkanContext) =
     )
     var clearRect = VkClearRect(
       rect:
-        newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.swapchainExtent),
+        newVkRect2D(offset = newVkOffset2D(x = 0, y = 0), extent = ctx.targetExtent),
       baseArrayLayer: 0,
       layerCount: 1,
     )
@@ -3497,7 +3497,7 @@ proc runBackdropSeparableBlur(
 method drawBackdropBlur*(
     ctx: VulkanContext, rect: Rect, radii: CornerRadii2D[float32], blurRadius: float32
 ) =
-  if not ctx.swapchainTransferSrcSupported:
+  if not ctx.targetTransferSrcSupported:
     return
   if blurRadius <= 0.0'f32 or rect.w <= 0.0'f32 or rect.h <= 0.0'f32:
     return
@@ -3512,8 +3512,8 @@ method drawBackdropBlur*(
     ctx.vk.vkCmdEndRenderPass(ctx.commandBuffer)
     ctx.renderPassBegun = false
 
-  let width = max(1'i32, ctx.swapchainExtent.width.int32)
-  let height = max(1'i32, ctx.swapchainExtent.height.int32)
+  let width = max(1'i32, ctx.targetExtent.width.int32)
+  let height = max(1'i32, ctx.targetExtent.height.int32)
   if width <= 0 or height <= 0:
     return
 
@@ -3921,14 +3921,14 @@ proc beginFrame*(
     return
   ctx.recycleFrameResources()
   for target in ctx.opacityTargets:
-    if target.width != ctx.swapchainExtent.width or
-        target.height != ctx.swapchainExtent.height or
-        target.format != ctx.swapchainFormat:
+    if target.width != ctx.targetExtent.width or
+        target.height != ctx.targetExtent.height or
+        target.format != ctx.targetFormat:
       ctx.destroyOpacityTargets()
       break
   ctx.destroyRetiredSwapchains(onlyCompleted = true)
   ctx.ensureBackdropImage(
-    ctx.swapchainExtent.width.int32, ctx.swapchainExtent.height.int32
+    ctx.targetExtent.width.int32, ctx.targetExtent.height.int32
   )
 
   let acquireResult = ctx.vk.vkAcquireNextImageKHR(
@@ -4182,7 +4182,7 @@ proc destroyGpu(ctx: VulkanContext) =
   ctx.renderPassBegun = false
   ctx.frameNeedsClear = false
   ctx.swapchainOutOfDate = false
-  ctx.swapchainTransferSrcSupported = false
+  ctx.targetTransferSrcSupported = false
   ctx.swapchainRequestedWidth = 0
   ctx.swapchainRequestedHeight = 0
   ctx.atlasLayoutReady = false
@@ -4281,12 +4281,12 @@ proc newContext*(
   result.swapchainImages = @[]
   result.swapchainFramebuffers = @[]
   result.retiredSwapchains = @[]
-  result.swapchainFormat = VK_FORMAT_UNDEFINED
-  result.swapchainExtent = VkExtent2D(width: 0, height: 0)
+  result.targetFormat = VK_FORMAT_UNDEFINED
+  result.targetExtent = VkExtent2D(width: 0, height: 0)
   result.swapchainRequestedWidth = 0
   result.swapchainRequestedHeight = 0
   result.swapchainOutOfDate = false
-  result.swapchainTransferSrcSupported = false
+  result.targetTransferSrcSupported = false
   result.requestedSwapchainProfile = vspAuto
   result.activeSwapchainProfile = vspAuto
   result.presentReady = false
@@ -4558,7 +4558,7 @@ method readPixels*(
     result = newImage(w, h)
     let stride = texW * 4
     let bgrFormat =
-      case ctx.swapchainFormat
+      case ctx.targetFormat
       of VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB: true
       else: false
 
