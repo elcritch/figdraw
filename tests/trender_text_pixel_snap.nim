@@ -16,7 +16,7 @@ const
   RegionW = 300
   RegionH = 40
 
-proc textRenders(origin: Vec2): proc(w, h: float32): Renders {.closure.} =
+proc textRenders(origin: Vec2, text: string): proc(w, h: float32): Renders {.closure.} =
   ## A white window with one line of dark text whose box starts at `origin`.
   result = proc(w, h: float32): Renders =
     setFigDataDir(getCurrentDir() / "data")
@@ -27,7 +27,7 @@ proc textRenders(origin: Vec2): proc(w, h: float32): Renders {.closure.} =
       box = rect(origin.x, origin.y, 260, 20)
       layout = typeset(
         rect(0, 0, box.w, box.h),
-        [(fs(font, fill(rgba(20, 20, 20, 255))), TextValue)],
+        [(fs(font, fill(rgba(20, 20, 20, 255))), text)],
         hAlign = Left,
         vAlign = Top,
         minContent = false,
@@ -48,10 +48,10 @@ proc textRenders(origin: Vec2): proc(w, h: float32): Renders {.closure.} =
     result = Renders(layers: initOrderedTable[ZLevel, RenderList]())
     result.layers[0.ZLevel] = list
 
-proc renderAt(origin: Vec2, name: string): Image =
+proc renderAt(origin: Vec2, name: string, text = TextValue): Image =
   let outPath = ensureTestOutputDir() / name
   renderAndScreenshotOnce(
-    makeRenders = textRenders(origin),
+    makeRenders = textRenders(origin, text),
     outputPath = outPath,
     windowW = 320,
     windowH = 80,
@@ -113,6 +113,42 @@ suite "text pixel snapping":
       try:
         aligned = renderAt(vec2(10.0, 20.0), "text_snap_column_aligned.png")
         fractional = renderAt(vec2(10.5, 20.0), "text_snap_column_fractional.png")
+      except ValueError:
+        skip()
+        break render
+      let
+        alignedEnergy = aligned.edgeEnergy(8, 16)
+        fractionalEnergy = fractional.edgeEnergy(8, 16)
+      checkpoint "aligned=" & $alignedEnergy & " fractional=" & $fractionalEnergy
+      check alignedEnergy > 0
+      check fractionalEnergy.float >= alignedEnergy.float * 0.9
+
+suite "standard text pixel snapping":
+  setup:
+    setFigUiScale(1.0'f32)
+    delEnv("FIGDRAW_TEXT_SUBPIXEL_POSITIONING")
+    delEnv("FIGDRAW_TEXT_SUBPIXEL_GLYPH_VARIANTS")
+
+  test "standard glyphs in text boxes at fractional rows land on device rows":
+    block render:
+      var aligned, fractional: Image
+      try:
+        aligned = renderAt(vec2(10.0, 20.0), "text_standard_row_aligned.png")
+        fractional = renderAt(vec2(10.0, 20.3), "text_standard_row_fractional.png")
+      except ValueError:
+        skip()
+        break render
+      check maxDifference(aligned, fractional, 8, 16) <= 8
+
+  test "standard glyphs stay sharp in text boxes at fractional columns":
+    block render:
+      var aligned, fractional: Image
+      try:
+        # One glyph: inside a line, later glyphs already sit at fractional
+        # advances, so only the box offset differs between the two renders.
+        aligned = renderAt(vec2(10.0, 20.0), "text_standard_column_aligned.png", "H")
+        fractional =
+          renderAt(vec2(10.5, 20.0), "text_standard_column_fractional.png", "H")
       except ValueError:
         skip()
         break render

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.52.2
+
+- Standard text positioning also snaps glyphs to device pixels, on every
+  backend. Text in boxes at fractional positions, such as right-aligned
+  labels, drew glyphs between pixels, and bilinear atlas sampling blurred
+  them. This was the only positioning on Metal and the software renderer, and
+  the default on OpenGL and Vulkan. Glyphs now round to the nearest device
+  pixel, so each glyph's spacing moves by at most half a device pixel.
+  Rotated or skewed text, and custom backends without `transformPoint`, keep
+  their laid-out positions.
+
 ## 0.52.1
 
 - The `siwin` feature requires siwin 1500e22e, which parents Wayland popups
