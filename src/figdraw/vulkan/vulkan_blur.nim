@@ -82,7 +82,7 @@ template vulkanBlurUpdateDescriptorSet*(
   ctx.vk.updateDescriptorSets(ctx.device, writes, [])
 
 template vulkanBlurCreatePipeline*(ctx: untyped) =
-  if ctx.swapchainFormat == VK_FORMAT_UNDEFINED:
+  if ctx.targetFormat == VK_FORMAT_UNDEFINED:
     return
 
   if ctx.blurPipeline != vkNullPipeline:
@@ -103,7 +103,7 @@ template vulkanBlurCreatePipeline*(ctx: untyped) =
 
   var colorAttachment = VkAttachmentDescription(
     flags: 0.VkAttachmentDescriptionFlags,
-    format: ctx.swapchainFormat,
+    format: ctx.targetFormat,
     samples: VK_SAMPLE_COUNT_1_BIT,
     loadOp: VK_ATTACHMENT_LOAD_OP_DONT_CARE,
     storeOp: VK_ATTACHMENT_STORE_OP_STORE,

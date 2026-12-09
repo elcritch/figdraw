@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.53.0
+
+- Add `newSharedFrameRenderer()` and `takeSharedFrame()` for headless rendering
+  and frame export. Vulkan and EGL/OpenGL provide DMA-BUF descriptors on Linux
+  and FreeBSD. Shared frame leases track handle ownership and buffer reuse.
+  The GTK4 example demonstrates cross-process rendering.
+
 ## 0.52.2
 
 - Standard text positioning also snaps glyphs to device pixels, on every
