@@ -389,10 +389,9 @@ blocks on window events while idle. The renderlist stress example animates
 continuously to measure rendering throughput.
 
 This feature requires released [sdfy 0.8.5](https://github.com/elcritch/sdfy/tree/v0.8.5)
-and tracks uirelays' `feat/rgba-alpha` branch from the elcritch fork,
-including merged [PR #62](https://github.com/nim-lang/uirelays/pull/62) and
-[PR #63](https://github.com/nim-lang/uirelays/pull/63), for full-resolution image
-presentation and preservation of Cocoa content during live resizing.
+and tracks the elcritch fork's uirelays `feat/rgba-alpha` branch for
+full-resolution image presentation and preservation of Cocoa content during
+live resizing.
 
 For an offscreen renderer, pass `newSoftwareContext()` to `newFigRenderer`.
 `takeOneFrameScreenshot()` returns an independent Pixie image. A custom
@@ -440,8 +439,8 @@ transform geometry: the relay API does not expose shaped glyph IDs.
 
 Perspective transforms and LCD/subpixel glyph rendering are not supported by
 the software renderer. Elliptical fields use the same approximation as the GPU
-shaders. Uirelays image composition requires the premultiplied-alpha mode from
-PR #63; unsupported drivers report an error. Its Unix native Siwin route uses
+shaders. Uirelays image composition requires premultiplied-alpha support.
+Drivers without it report an error. The native Unix Siwin route uses
 X11, including XWayland on Wayland sessions. Explicit legacy FigDraw GPU drivers
 remain available for Windy or `-d:features.uirelays.figDrawSiwinGpu`.
 
@@ -1263,15 +1262,11 @@ atlas install --feature:figdraw.textBackendHarfnimBidi --feature:harfbuzzy.harfn
 
 Mixed-direction paragraphs use the regular FigDraw layout API. The only system
 library required for this text shaping configuration is HarfBuzz.
-The pinned Harfbuzzy revision supplies HarfNim bidi from PR #3.
-[Harfbuzzy PR #9](https://github.com/elcritch/harfbuzzy/pull/9) ·
-[HarfNim PR #3](https://github.com/nimbase/harfnim/pull/3)
+Harfbuzzy 0.8.1 or later supplies the HarfNim bidi adapter.
 
 The experimental `textBackendHarfnim` Atlas feature selects HarfNim shaping,
 bidi analysis, and glyph outline rasterization. It needs neither the HarfBuzz
-nor the FriBidi system library. Atlas pins the adapter from
-[Harfbuzzy PR #9](https://github.com/elcritch/harfbuzzy/pull/9) and tracks the
-branch from [HarfNim PR #3](https://github.com/nimbase/harfnim/pull/3).
+nor the FriBidi system library. This feature requires HarfNim 0.2.1 or later.
 
 ```sh
 atlas install --feature:figdraw.textBackendHarfnim
