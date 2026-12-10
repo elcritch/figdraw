@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.53.3
+
+- The `textBackendHarfnim` feature rasterizes glyphs hinted for their pixel
+  size: the font's TrueType bytecode when it has some, otherwise HarfNim's
+  automatic hinter. Hinting is light: only vertical edges move, so cap
+  heights, x-heights and baselines land on whole pixels while advances and
+  subpixel positioning are unchanged. `setTextHinting(TextHinting.None)`
+  turns it off; other text backends stay unhinted. Glyph images reserve two
+  device pixels above glyphs that reach the top of the line, since hinting
+  can raise them.
+- Track the Harfbuzzy and HarfNim branches that add hinted outlines until
+  they are released.
+
 ## 0.53.2
 
 - Require Harfbuzzy 0.8.1 or later, and upstream HarfNim 0.2.1 or later for

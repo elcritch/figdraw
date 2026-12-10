@@ -15,6 +15,15 @@ type
     Uirelays
     Harfnim
 
+  TextHinting* {.pure.} = enum
+    ## Grid fitting for glyph images. Only the HarfNim backend hints;
+    ## other backends always rasterize unhinted outlines.
+    None ## Rasterize unhinted outlines.
+    Light
+      ## Fit glyphs to the pixel grid vertically, with the font's TrueType
+      ## bytecode when it has some and HarfNim's automatic hinter otherwise.
+      ## Advances and horizontal positions stay unhinted.
+
 when defined(feature.figdraw.textBackendHarfnimBidi) and
     not (defined(feature.harfbuzzy.harfnimBidi) or defined(features.harfbuzzy.harfnimBidi)):
   {.error: "Enable both Atlas features: figdraw.textBackendHarfnimBidi and harfbuzzy.harfnimBidi".}
@@ -123,6 +132,22 @@ proc selectTextBackend*(backend: TextBackendKind) =
     selectedBackend = backend
   else:
     doAssert backend == currentTextBackend()
+
+var textHintingMode = TextHinting.Light
+
+proc textHinting*(): TextHinting =
+  ## Hinting used for new glyph images; `Light` by default.
+  textHintingMode
+
+proc setTextHinting*(hinting: TextHinting) =
+  ## Sets the hinting for glyph images made from now on, on every thread.
+  ## Glyph images are cached per hinting mode, and text laid out before the
+  ## change keeps its image offsets, so set it before typesetting.
+  textHintingMode = hinting
+
+proc glyphHintingActive*(backend: GlyphRasterBackend): bool =
+  ## True when glyphs from `backend` are rasterized hinted.
+  backend == GlyphRasterBackend.Harfnim and textHinting() != TextHinting.None
 
 proc currentGlyphRaster*(): GlyphRasterBackend =
   if currentTextBackend() == TextBackendKind.Harfbuzzy:

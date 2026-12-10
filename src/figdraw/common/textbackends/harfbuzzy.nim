@@ -468,7 +468,19 @@ proc imageOffsetForGlyph(
     x1 = x0 + extents.width.float32 * scale
     y0 = font.descentAdj - extents.yBearing.float32 * scale
     y1 = y0 - extents.height.float32 * scale
-  vec2(floor(min(0.0'f32, min(x0, x1))), floor(min(0.0'f32, min(y0, y1))))
+    hintHeadroom =
+      # Hinting can raise a glyph's top by over a pixel; leave two device
+      # pixels above it so the image does not clip.
+      when figdrawTextBackend == "harfnim":
+        if glyphHintingActive(GlyphRasterBackend.Harfnim):
+          2.0'f32 * max(1.0'f32, 1.0'f32 / figUiScale())
+        else:
+          0.0'f32
+      else:
+        0.0'f32
+  vec2(
+    floor(min(0.0'f32, min(x0, x1))), floor(min(0.0'f32, min(y0, y1) - hintHeadroom))
+  )
 
 proc toHarfbuzzFeatures(features: openArray[FontFeature]): seq[hb.Feature] =
   for feature in features:

@@ -1803,6 +1803,81 @@ suite "fontutils":
       check image.opaqueBounds().w > 0
       check image.opaqueBounds().h > 0
 
+  when figdrawTextBackend == "harfnim":
+    proc edgeRowAlpha(image: Image): tuple[top, belowTop, aboveBottom, bottom: uint8] =
+      ## Strongest alpha in the first two and last two inked rows.
+      var rows: seq[uint8]
+      for y in 0 ..< image.height:
+        var strongest = 0'u8
+        for x in 0 ..< image.width:
+          strongest = max(strongest, image[x, y].a)
+        if strongest > 0:
+          rows.add strongest
+      if rows.len >= 2:
+        result = (rows[0], rows[1], rows[^2], rows[^1])
+
+    proc glyphImageFor(rune: string, size: float32): Image =
+      let fontData = readFile(figDataDir() / "Ubuntu.ttf")
+      let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
+      let uiFont = FigFont(typefaceId: typefaceId, size: size)
+      let arrangement = typeset(
+        rect(0, 0, 200, 60),
+        [(fs(uiFont), rune)],
+        hAlign = Left,
+        vAlign = Top,
+        minContent = false,
+        wrap = false,
+      )
+      for glyph in arrangement.glyphs():
+        if not glyph.isWhitespace:
+          return glyph.generateGlyph(force = true, upload = false)
+
+    test "light hinting puts horizontal glyph edges on the pixel grid":
+      # Unhinted, the cap height or baseline of 'H' falls between pixels at
+      # these sizes, so an edge row is lighter than the stem row next to it.
+      # Hinted, both edge rows are as dark as their neighbours. Horizontal
+      # positions stay unhinted, so stems may not reach full alpha.
+      check textHinting() == TextHinting.Light
+      var unhintedSoftEdges = 0
+      for size in [11.0'f32, 12.5'f32, 15.0'f32]:
+        setTextHinting(TextHinting.None)
+        let plain = glyphImageFor("H", size).edgeRowAlpha()
+        if plain.top.int < plain.belowTop.int - 16 or
+            plain.bottom.int < plain.aboveBottom.int - 16:
+          inc unhintedSoftEdges
+        setTextHinting(TextHinting.Light)
+        let hinted = glyphImageFor("H", size).edgeRowAlpha()
+        check hinted.top > 0
+        check hinted.top == hinted.belowTop
+        check hinted.bottom == hinted.aboveBottom
+      check unhintedSoftEdges == 3
+
+    test "glyph hash separates hinting modes":
+      let fontData = readFile(figDataDir() / "Ubuntu.ttf")
+      let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
+      let uiFont = FigFont(typefaceId: typefaceId, size: 18.0'f32)
+      let arrangement = typeset(
+        rect(0, 0, 240, 60),
+        [(fs(uiFont), "A")],
+        hAlign = Left,
+        vAlign = Top,
+        minContent = false,
+        wrap = false,
+      )
+      var checked = false
+      for glyph in arrangement.glyphs():
+        if glyph.isWhitespace:
+          continue
+        let light = glyph.hash()
+        setTextHinting(TextHinting.None)
+        let none = glyph.hash()
+        setTextHinting(TextHinting.Light)
+        check light != none
+        check glyph.hash() == light
+        checked = true
+        break
+      check checked
+
   test "glyph hash separates lcd filtering variants":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")
     let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)

@@ -1557,6 +1557,13 @@ sampling to pre-baked 10-step glyph variants for A/B comparison.
 
 These are implemented for OpenGL and Vulkan backends. Other backends ignore them for now.
 
+With the `textBackendHarfnim` feature, glyph images are also hinted for their
+pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs to
+the pixel grid vertically, using the font's TrueType bytecode or HarfNim's
+automatic hinter; `setTextHinting(TextHinting.None)` turns it off. It applies
+on every renderer backend. Set it before typesetting, since glyph images are
+cached per mode and laid-out text keeps its image offsets.
+
 ## Experimental Native Dynamic Library
 
 Build the native library and its consumers with Nim 2.4.2, ARC, and

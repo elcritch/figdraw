@@ -48,9 +48,9 @@ proc clearGlyphIdTypefaceCache*(typefaceId: TypefaceId) =
   for fontId in fontIds:
     hbFontCache.del(fontId)
 
-proc drawGlyphPath(font: hb.Font, glyphId: FontGlyphId): Path =
+proc toPath(commands: seq[hb.OutlineCommand]): Path =
   result = newPath()
-  for command in font.glyphOutline(uint32(glyphId)):
+  for command in commands:
     case command.kind
     of hb.OutlineCommandKind.moveTo:
       result.moveTo(command.to.x, command.to.y)
@@ -67,6 +67,10 @@ proc drawGlyphPath(font: hb.Font, glyphId: FontGlyphId): Path =
       )
     of hb.OutlineCommandKind.closePath:
       result.closePath()
+
+proc drawGlyphPath(font: hb.Font, glyphId: FontGlyphId): Path =
+  ## Unhinted outline in font units.
+  font.glyphOutline(uint32(glyphId)).toPath()
 
 proc imageBoundsFor(path: Path, fallbackSize: Vec2): Rect =
   var bounds = path.computeBounds().snapToPixels()
@@ -97,22 +101,45 @@ proc renderGlyphIdGlyph*(
   if upem == 0:
     return nil
 
-  var path = handles.font.drawGlyphPath(glyphId)
+  let ppem = figFont.size.getScaledFont()
+  var
+    path: Path
+    hinted = false
+  when figdrawTextBackend == "harfnim":
+    if glyphHintingActive(GlyphRasterBackend.Harfnim):
+      # Hinted outlines arrive in device pixels. An empty result (a pixel
+      # size too large to hint) falls back to the unhinted outline.
+      let commands = handles.font.hintedGlyphOutline(uint32(glyphId), ppem)
+      if commands.len > 0:
+        path = commands.toPath()
+        hinted = true
+  if not hinted:
+    path = handles.font.drawGlyphPath(glyphId)
   if path == nil or ($path).len == 0:
     return nil
 
   let
-    fontScale = figFont.size.getScaledFont() / upem.float32
+    pathScale =
+      if hinted:
+        1.0'f32
+      else:
+        ppem / upem.float32
     subpixelOffset =
       if subpixelVariant > 0:
         subpixelVariant.float32 / subpixelSteps.float32
       else:
         0.0'f32
     imageOffsetPx = imageOffset.scaled()
-    baselineY = descent.scaled()
+    baselineY =
+      if hinted:
+        # The image origin lands on a whole device pixel, so a whole-pixel
+        # baseline keeps hinted edges on the pixel grid.
+        round(descent.scaled() - imageOffsetPx.y)
+      else:
+        descent.scaled() - imageOffsetPx.y
     transform =
-      translate(vec2(subpixelOffset - imageOffsetPx.x, baselineY - imageOffsetPx.y)) *
-      scale(vec2(fontScale, -fontScale))
+      translate(vec2(subpixelOffset - imageOffsetPx.x, baselineY)) *
+      scale(vec2(pathScale, -pathScale))
 
   path.transform(transform)
 

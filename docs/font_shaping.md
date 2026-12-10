@@ -254,6 +254,10 @@ Raster dispatch follows the selected backend:
 - `harfbuzzy` renders by `fontId + glyphId` through the glyph-id raster
   provider. Variable axes stored on the resolved `FigFont` are applied before
   drawing glyph outlines.
+- `harfnim` renders by glyph id like `harfbuzzy`, but asks HarfNim for an
+  outline hinted for the glyph's pixel size (`TextHinting.Light` by default)
+  and puts the baseline on a whole pixel of the glyph image, so hinted edges
+  stay on the device pixel grid. The hinting mode is part of the glyph hash.
 - `pixie` and `hybrid` render through Pixie's rune raster path.
 
 Selection and hit testing use source ranges, not glyph ids.

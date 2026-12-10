@@ -9,6 +9,7 @@ import ./textbackends/state
 import ./textbytes
 
 export TextBackendKind, GlyphRasterBackend, figdrawTextBackend, runtimeTextBackends
+export TextHinting, textHinting, setTextHinting
 
 export uimaths
 export filltypes

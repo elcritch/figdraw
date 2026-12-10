@@ -64,17 +64,13 @@ proc hash*(
     glyph: GlyphPosition, lcdFiltering = false, subpixelVariant = 0
 ): Hash {.inline.} =
   #result = hash((2344, glyph.fontId, glyph.rune, app.uiScale))
-  let variant = clampGlyphVariantSubpixelStep(subpixelVariant)
-  result = hash(
-    (
-      2344,
-      glyph.fontId,
-      glyph.glyphId,
-      effectiveGlyphRaster(glyph.rasterBackend),
-      lcdFiltering,
-      variant,
-    )
-  )
+  let
+    variant = clampGlyphVariantSubpixelStep(subpixelVariant)
+    raster = effectiveGlyphRaster(glyph.rasterBackend)
+  result = hash((2344, glyph.fontId, glyph.glyphId, raster, lcdFiltering, variant))
+  if glyphHintingActive(raster):
+    result = result !& hash(textHinting())
+    result = !$result
 
 proc generateGlyph*(
     glyph: GlyphPosition,
