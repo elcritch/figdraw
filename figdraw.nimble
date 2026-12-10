@@ -1,4 +1,4 @@
-version = "0.53.1"
+version = "0.53.2"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -38,7 +38,7 @@ feature "textBackendHarfnimBidi":
   requires "gh:elcritch/harfbuzzy#b0268cfd35b325d5e4cc315da9e3a18f109691be"
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy#b0268cfd35b325d5e4cc315da9e3a18f109691be"
-  requires "gh:elcritch/harfnim#fix/unicode-space-advances"
+  requires "gh:nimbase/harfnim >= 0.2.1"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":

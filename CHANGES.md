@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.53.2
+
+- Require upstream HarfNim 0.2.1 or later for the `textBackendHarfnim`
+  feature. HarfNim now avoids copying font variation data when computing
+  glyph bounds.
+
 ## 0.53.1
 
 - Prepare SVG geometry and pixels on a worker, then install image and font
