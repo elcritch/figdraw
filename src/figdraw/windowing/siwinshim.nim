@@ -20,6 +20,7 @@ when defined(macosx):
   when UseMetalBackend or UseVulkanBackend:
     import ./siwinmetal as siwinmetal
   when UseMetalBackend:
+    import std/isolation
     import metalx/objc_owned
 when defined(linux) or defined(bsd):
   import siwin/platforms/x11/window as siX11Window
@@ -1112,6 +1113,29 @@ proc endFrame*(renderer: FigRenderer[SiwinRenderBackend]) =
       renderer.presentOpenGlFallback()
   else:
     discard
+
+proc endFrame*(
+    renderer: FigRenderer[SiwinRenderBackend], completion: ResizeCompletion
+) =
+  ## Finishes a frame prepared with `synchronizeNextPresent` and signals
+  ## Siwin's resize completion. On Metal, Siwin presents the returned drawable
+  ## on the window thread while finishing the resize transaction.
+  renderer.endFrame()
+  if completion.isNil:
+    return
+  when UseMetalBackend and defined(macosx):
+    let frame = renderer.takeDeferredPresent()
+    if not frame.isEmpty():
+      let layer = fromBorrowed(renderer.backendState.metalLayer.layer)
+      let present: ResizePresentation = proc() =
+        MetalLayerHandle(layer: layer.borrow()).presentWithTransaction(
+          frame.drawable.borrow()
+        )
+      # The closure owns the retained layer and the drawable taken from the
+      # renderer. It can outlive the render thread's frame without sharing it.
+      discard completion.complete(unsafeIsolate(present))
+      return
+  discard completion.complete()
 
 proc renderFrameImpl[Input: RenderInput](
     renderer: FigRenderer[SiwinRenderBackend],
