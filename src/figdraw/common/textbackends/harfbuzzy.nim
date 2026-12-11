@@ -13,6 +13,7 @@ import ./state
 when figdrawTextBackend == "harfnim":
   import std/options
   import pkg/harfbuzzy/harfnim_backend as hb
+  from pkg/harfnim/hinted import nil
   import ../textrasters/glyphid_raster
 else:
   import pkg/harfbuzzy as hb
@@ -63,6 +64,20 @@ var harfbuzzGlyphExtentsCache {.threadvar.}:
   Table[(FontId, hb.Codepoint), tuple[found: bool, extents: hb.GlyphExtents]]
   ## Raw extents per font and glyph. Typefaces are cached per `FontId` and never
   ## replaced, so an entry stays valid for the thread's lifetime.
+
+when figdrawTextBackend == "harfnim":
+  const maxCachedHintedGlyphs = 1024
+  var hintedImageOrigins {.threadvar.}: Table[(FontId, hb.Codepoint), Option[Vec2]]
+  var lightHintedGlyphs {.threadvar.}: Table[(FontId, hb.Codepoint), bool]
+
+proc clearThreadTextCaches*() =
+  reset(harfbuzzTypefaceCache)
+  reset(harfbuzzGlyphExtentsCache)
+  when figdrawTextBackend == "harfnim":
+    reset(hintedImageOrigins)
+    reset(lightHintedGlyphs)
+    when declared(hinted.clearThreadHintCaches):
+      hinted.clearThreadHintCaches()
 
 func utf8RuneWidth(text: string, byteOffset: int): int {.inline.} =
   if byteOffset < 0 or byteOffset >= text.len:
@@ -458,10 +473,6 @@ proc cachedGlyphExtents(
   harfbuzzGlyphExtentsCache[key] = result
 
 when figdrawTextBackend == "harfnim":
-  const maxCachedHintedGlyphs = 1024
-  var hintedImageOrigins {.threadvar.}: Table[(FontId, hb.Codepoint), Option[Vec2]]
-  var lightHintedGlyphs {.threadvar.}: Table[(FontId, hb.Codepoint), bool]
-
   proc cachedFullHintedOrigin(
       fontInfo: HarfbuzzFontInfo, glyphId: hb.Codepoint
   ): Option[Vec2] =

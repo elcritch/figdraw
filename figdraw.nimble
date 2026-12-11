@@ -38,7 +38,8 @@ feature "textBackendHarfnimBidi":
   discard
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy >= 0.8.3"
-  requires "gh:nimbase/harfnim >= 0.3.5"
+  # Use the thread-cache cleanup API until it ships in a HarfNim release.
+  requires "gh:nimbase/harfnim#fix/thread-hint-cache-cleanup"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":

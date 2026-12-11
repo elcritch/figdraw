@@ -39,6 +39,12 @@ elif figdrawTextBackend == "uirelays":
 else:
   import ./textbackends/pixie as textBackend
 
+proc clearThreadTextCaches*() =
+  ## Releases text layout and hinting caches owned by the calling thread.
+  ## Call when a text worker finishes its work or before the thread exits.
+  when runtimeTextBackends or figdrawTextBackend in ["harfbuzzy", "harfnim", "hybrid"]:
+    textBackend.clearThreadTextCaches()
+
 proc textBackendAvailable*(backend: TextBackendKind): bool =
   ## Whether this build can use the backend on the calling thread.
   ## Runtime builds probe HarfBuzz and FriBidi without terminating on failure.
