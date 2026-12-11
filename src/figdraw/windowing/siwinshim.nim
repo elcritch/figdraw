@@ -1114,6 +1114,22 @@ proc endFrame*(renderer: FigRenderer[SiwinRenderBackend]) =
   else:
     discard
 
+when UseMetalBackend and defined(macosx):
+  type MetalResizeFrame = object
+    layer: ObjcOwned[siwinmetal.CAMetalLayer]
+    frame: SiwinDeferredPresent
+
+  proc `=destroy`(value: var MetalResizeFrame) {.gcsafe, raises: [].} =
+    # These destructors only call the Objective-C runtime to release retains.
+    {.cast(gcsafe), cast(raises: []).}:
+      `=destroy`(value.frame.drawable)
+      `=destroy`(value.layer)
+
+  proc presentResizeFrame(value: var MetalResizeFrame) {.nimcall.} =
+    MetalLayerHandle(layer: value.layer.borrow()).presentWithTransaction(
+      value.frame.drawable.borrow()
+    )
+
 proc endFrame*(
     renderer: FigRenderer[SiwinRenderBackend], completion: ResizeCompletion
 ): bool {.discardable.} =
@@ -1127,14 +1143,11 @@ proc endFrame*(
   when UseMetalBackend and defined(macosx):
     let frame = renderer.takeDeferredPresent()
     if not frame.isEmpty():
-      let layer = fromBorrowed(renderer.backendState.metalLayer.layer)
-      let present: ResizePresentation = proc() =
-        MetalLayerHandle(layer: layer.borrow()).presentWithTransaction(
-          frame.drawable.borrow()
-        )
-      # The closure owns the retained layer and the drawable taken from the
-      # renderer. It can outlive the render thread's frame without sharing it.
-      return completion.complete(unsafeIsolate(present))
+      let payload = MetalResizeFrame(
+        layer: fromBorrowed(renderer.backendState.metalLayer.layer), frame: frame
+      )
+      return
+        completion.complete(newResizePresentation(isolate(payload), presentResizeFrame))
   completion.complete()
 
 proc renderFrameImpl[Input: RenderInput](
