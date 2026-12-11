@@ -58,8 +58,8 @@ proc renderText(
   let image = renderAndScreenshotOnce(
     makeRenders = textRenders(fg, bg),
     outputPath = ensureTestOutputDir() / name,
-    windowW = 300,
-    windowH = 64,
+    windowW = 340,
+    windowH = 112,
     title = "figdraw test: lcd text",
     clearColor = bg.color,
     transparent = transparent,
@@ -114,25 +114,28 @@ suite "lcd subpixel text":
     test "lcd text uses color fringes when supported: " & label:
       block render:
         let suffix = if fg.r < 128: "dark" else: "light"
-        var gray, lcd: Image
-        var supported: bool
+        var gray, lcd: tuple[image: Image, lcdSupported: bool]
         try:
-          gray = renderText("text_lcd_off_" & suffix & ".png", false, fg, bg).image
-          (lcd, supported) = renderText("text_lcd_on_" & suffix & ".png", true, fg, bg)
+          gray = renderText("text_lcd_off_" & suffix & ".png", false, fg, bg)
+          lcd = renderText("text_lcd_on_" & suffix & ".png", true, fg, bg)
         except ValueError:
           if getEnv("FIGDRAW_REQUIRE_GRAPHICS") == "1":
             raise
           skip()
           break render
+        require gray.image.width >= RegionX + RegionW
+        require gray.image.height >= RegionY + RegionH
+        require lcd.image.width >= RegionX + RegionW
+        require lcd.image.height >= RegionY + RegionH
+        require gray.lcdSupported == lcd.lcdSupported
         let
-          grayStats = gray.stats(fg, bg)
-          lcdStats = lcd.stats(fg, bg)
+          grayStats = gray.image.stats(fg, bg)
+          lcdStats = lcd.image.stats(fg, bg)
         checkpoint "gray=" & $grayStats & " lcd=" & $lcdStats
         check grayStats.ink > 0
         check grayStats.maxChannelSpread <= 4
-        if not supported:
-          check lcdStats.ink > 0
-          check lcdStats.maxChannelSpread <= 4
+        if not lcd.lcdSupported:
+          check lcdStats == grayStats
           break render
         check lcdStats.colorFringe > 40
         # Per-channel blending keeps about the same amount of ink.
