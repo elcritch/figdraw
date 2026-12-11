@@ -1116,13 +1116,14 @@ proc endFrame*(renderer: FigRenderer[SiwinRenderBackend]) =
 
 proc endFrame*(
     renderer: FigRenderer[SiwinRenderBackend], completion: ResizeCompletion
-) =
+): bool {.discardable.} =
   ## Finishes a frame prepared with `synchronizeNextPresent` and signals
   ## Siwin's resize completion. On Metal, Siwin presents the returned drawable
-  ## on the window thread while finishing the resize transaction.
+  ## on the window thread while finishing the resize transaction. Returns false
+  ## if the resize ended before Siwin could accept the frame.
   renderer.endFrame()
   if completion.isNil:
-    return
+    return true
   when UseMetalBackend and defined(macosx):
     let frame = renderer.takeDeferredPresent()
     if not frame.isEmpty():
@@ -1133,9 +1134,8 @@ proc endFrame*(
         )
       # The closure owns the retained layer and the drawable taken from the
       # renderer. It can outlive the render thread's frame without sharing it.
-      discard completion.complete(unsafeIsolate(present))
-      return
-  discard completion.complete()
+      return completion.complete(unsafeIsolate(present))
+  completion.complete()
 
 proc renderFrameImpl[Input: RenderInput](
     renderer: FigRenderer[SiwinRenderBackend],
