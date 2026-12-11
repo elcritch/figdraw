@@ -2100,19 +2100,107 @@ suite "fontutils":
     check toGlyphVariantSubpixelStep(0.999'f32) == 9
     check toGlyphVariantSubpixelStep(1.25'f32) == 9
 
-  test "lcd filter applies freetype 5-tap kernel":
-    var image = newImage(7, 1)
-    image[3, 0] = rgba(255, 255, 255, 255)
-    image.applyLcdFilter()
-
-    let expected = [0'u8, 8'u8, 77'u8, 86'u8, 77'u8, 8'u8, 0'u8]
+  test "lcd coverage spreads one subpixel with the freetype 5-tap kernel":
+    # One covered subpixel: the middle one of the third output pixel.
+    var coverage = newImage(15, 1)
+    coverage.data[7] = rgbx(255, 255, 255, 255)
+    let image = lcdFromCoverage(coverage)
+    check image.width == 5
+    # Subpixels 5..9 receive 8, 77, 86, 77, 8.
+    let expected =
+      [[0'u8, 0, 0], [0'u8, 0, 8], [77'u8, 86, 77], [8'u8, 0, 0], [0'u8, 0, 0]]
     for x in 0 ..< expected.len:
-      # Inspect the premultiplied storage that the LCD kernel filters.
       let px = image.data[x]
-      check px.r == expected[x]
-      check px.g == expected[x]
-      check px.b == expected[x]
-      check px.a == expected[x]
+      checkpoint "x=" & $x
+      check [px.r, px.g, px.b] == expected[x]
+      check px.a == max(expected[x])
+
+  test "lcd coverage keeps solid ink opaque in every channel":
+    var coverage = newImage(30, 1)
+    for x in 9 ..< 21:
+      coverage.data[x] = rgbx(255, 255, 255, 255)
+    let image = lcdFromCoverage(coverage)
+    for x in 4 .. 5:
+      let px = image.data[x]
+      check px.r == 255 and px.g == 255 and px.b == 255 and px.a == 255
+    # The edges are colored: the left edge pixel's blue leads its red.
+    check image.data[2].b > image.data[2].r
+    check image.data[7].r > image.data[7].b
+
+  test "lcd coverage swaps red and blue for bgr panels":
+    var coverage = newImage(9, 1)
+    coverage.data[3] = rgbx(255, 255, 255, 255)
+    let
+      rgb = lcdFromCoverage(coverage, TextLcdLayout.Rgb)
+      bgr = lcdFromCoverage(coverage, TextLcdLayout.Bgr)
+    for x in 0 ..< rgb.width:
+      check rgb.data[x].r == bgr.data[x].b
+      check rgb.data[x].g == bgr.data[x].g
+      check rgb.data[x].b == bgr.data[x].r
+
+  test "lcd glyph images pad the filter spread and keep the glyph origin":
+    let fontData = readFile(figDataDir() / "Ubuntu.ttf")
+    let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
+    let uiFont = FigFont(typefaceId: typefaceId, size: 16.0'f32)
+    let arrangement =
+      typeset(rect(0, 0, 200, 40), [(fs(uiFont), "l")], Left, Top, false, false)
+    var glyph: GlyphPosition
+    for g in arrangement.glyphs():
+      glyph = g
+    let
+      gray = glyph.generateGlyph(force = true, upload = false)
+      lcd = glyph.generateGlyph(lcdFiltering = true, force = true, upload = false)
+    check gray != nil and lcd != nil
+    check lcd.width == gray.width + 2 * lcdPadding
+    check lcd.height == gray.height
+    check lcdImagePadding(true) == lcdPadding.float32
+    check lcdImagePadding(false) == 0.0'f32
+    # Columns of ink line up once the padding is removed.
+    var grayInk, lcdInk = -1
+    for x in 0 ..< gray.width:
+      for y in 0 ..< gray.height:
+        if gray[x, y].a > 128 and grayInk < 0:
+          grayInk = x
+    for x in 0 ..< lcd.width:
+      for y in 0 ..< lcd.height:
+        if lcd[x, y].g > 128 and lcdInk < 0:
+          lcdInk = x
+    check lcdInk - lcdPadding == grayInk
+    var colored = false
+    for px in lcd.data:
+      if abs(px.r.int - px.b.int) > 32:
+        colored = true
+    check colored
+
+  test "lcd subpixel order stays consistent across glyph key, raster and upload":
+    let fontData = readFile(figDataDir() / "Ubuntu.ttf")
+    let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
+    let uiFont = FigFont(typefaceId: typefaceId, size: 16.0'f32)
+    let arrangement =
+      typeset(rect(0, 0, 200, 40), [(fs(uiFont), "a")], Left, Top, false, false)
+    var glyph: GlyphPosition
+    for g in arrangement.glyphs():
+      glyph = g
+    let original = textLcdLayout()
+    defer:
+      setTextLcdLayout(original)
+    setTextLcdLayout(TextLcdLayout.Rgb)
+    let rgbHash = glyph.hash(lcdFiltering = true)
+    let grayHash = glyph.hash(lcdFiltering = false)
+    let rgb = glyph.generateGlyph(lcdFiltering = true, force = true, upload = false)
+    setTextLcdLayout(TextLcdLayout.Bgr)
+    check glyph.hash(lcdFiltering = true) != rgbHash
+    check glyph.hash(lcdFiltering = false) == grayHash
+    check glyph.glyphImageHash(true, TextLcdLayout.Rgb) == rgbHash
+    let messages = newImageMessageSubscription()
+    var msg: ImageMsg
+    while messages.tryRecvImageMsg(msg):
+      discard
+    discard glyph.generateGlyphWithLcdLayout(true, TextLcdLayout.Rgb, force = true)
+    require messages.tryRecvImageMsg(msg)
+    require msg.kind == ImkPutGlyphPixie
+    check msg.id == rgbHash.ImageId
+    check msg.pimg.data == rgb.data
 
   test "typeset preserves gradient span fills":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")

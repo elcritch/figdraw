@@ -29,6 +29,11 @@ type
       ## Fit both axes and place fitted glyphs at whole device pixels.
       ## Advances and layout geometry still come from shaping.
 
+  TextLcdLayout* {.pure.} = enum
+    ## Order of a display's subpixels from left to right, for LCD text.
+    Rgb ## Red, green, blue: most LCD monitors.
+    Bgr ## Blue, green, red.
+
 when defined(feature.figdraw.textBackendHarfnimBidi) and
     not (defined(feature.harfbuzzy.harfnimBidi) or defined(features.harfbuzzy.harfnimBidi)):
   {.error: "Enable both Atlas features: figdraw.textBackendHarfnimBidi and harfbuzzy.harfnimBidi".}
@@ -149,6 +154,18 @@ proc setTextHinting*(hinting: TextHinting) =
   ## Sets the hinting for future layouts on every thread. Existing layouts
   ## retain their hinting so their glyph images match their image offsets.
   textHintingMode.store(hinting, moRelaxed)
+
+var textLcdLayoutMode: Atomic[TextLcdLayout]
+textLcdLayoutMode.store(TextLcdLayout.Rgb, moRelaxed)
+
+proc textLcdLayout*(): TextLcdLayout =
+  ## Subpixel order used for new LCD glyph images, `Rgb` by default.
+  textLcdLayoutMode.load(moRelaxed)
+
+proc setTextLcdLayout*(layout: TextLcdLayout) =
+  ## Sets the subpixel order for LCD glyph images on every thread. Glyph
+  ## images are cached per order, so existing text redraws correctly.
+  textLcdLayoutMode.store(layout, moRelaxed)
 
 proc currentGlyphRaster*(): GlyphRasterBackend =
   if currentTextBackend() == TextBackendKind.Harfbuzzy:

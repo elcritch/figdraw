@@ -141,6 +141,7 @@ proc renderGlyphIdGlyph*(
     subpixelSteps = 10,
     upload = true,
     hinting = textHinting(),
+    lcdLayout = textLcdLayout(),
 ): Image {.discardable.} =
   ## Renders one glyph by shaped font glyph id through HarfBuzz draw callbacks.
   let handles = cachedHbFont(fontId)
@@ -207,10 +208,16 @@ proc renderGlyphIdGlyph*(
     return nil
 
   try:
-    var image = newImage(imageWidth, imageHeight)
-    image.fillPath(path, parseSomePaint(rgba(255, 255, 255, 255)))
+    var image: Image
     if lcdFiltering:
-      image.applyLcdFilter()
+      var coverage = newImage(lcdCoverageWidth(imageWidth), imageHeight)
+      coverage.fillPath(
+        path, parseSomePaint(rgba(255, 255, 255, 255)), lcdTransform(mat3())
+      )
+      image = lcdFromCoverage(coverage, lcdLayout)
+    else:
+      image = newImage(imageWidth, imageHeight)
+      image.fillPath(path, parseSomePaint(rgba(255, 255, 255, 255)))
 
     if upload:
       loadGlyphImage(imageId, fontId, figFont.typefaceId, image)

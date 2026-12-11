@@ -511,6 +511,14 @@ proc drawImage*(
   let solid = color.rgba()
   impl.drawImage(path, pos, [solid, solid, solid, solid], size, flipY)
 
+method drawGlyphImage*(
+    impl: BackendContext, path: Hash, pos: Vec2, colors: array[4, ColorRGBA]
+) {.base.} =
+  ## Draws a glyph image at its pixel size. Backends that support LCD text
+  ## read the subpixel coverage of images rendered while
+  ## `textLcdFilteringEnabled` is on; the default draws a plain image.
+  impl.drawImage(path, pos, colors, vec2(0, 0), false)
+
 method drawImageAdj*(
     impl: BackendContext, path: Hash, pos: Vec2, color: Color, size: Vec2
 ) {.base.} =
@@ -715,6 +723,12 @@ method transformPoint*(impl: BackendContext, point: Vec2): Vec2 {.base.} =
 
 method readPixels*(impl: BackendContext, frame: Rect, readFront: bool): Image {.base.} =
   raise newException(ValueError, "Backend readPixels unavailable")
+
+method supportsLcdText*(impl: BackendContext): bool {.base.} =
+  ## Whether the backend can blend LCD glyph images per color channel.
+  ## Text uses LCD rendering only when this and `textLcdFilteringEnabled`
+  ## are both true.
+  false
 
 method textLcdFilteringEnabled*(impl: BackendContext): bool {.base.} =
   false

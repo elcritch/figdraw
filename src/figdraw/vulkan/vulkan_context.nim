@@ -34,6 +34,8 @@ const
   quadLimit = 10_921
   sdfVertSpv = staticRead("shaders/sdf.vert.spv")
   sdfFragSpv = staticRead("shaders/sdf.frag.spv")
+  sdfLcdFragSpv = staticRead("shaders/sdf_lcd.frag.spv")
+    ## sdf.frag.glsl built with LCD_BLEND: dual-source outputs for LCD text.
   blurVertSpv = staticRead("shaders/blur.vert.spv")
   blurFragSpv = staticRead("shaders/blur.frag.spv")
 
@@ -168,6 +170,10 @@ type
     rectMaskMatY: seq[float32]
     rectMaskStack: seq[RectMask]
     batchHasRectMask: bool
+    batchHasLcdText: bool
+    frameHasOpaqueBackdrop: bool
+    dualSrcBlendSupported: bool
+      ## The device has the dualSrcBlend feature, enabled for LCD text.
     indices: seq[uint16]
     vertexScratch: seq[Vertex]
 
@@ -230,8 +236,11 @@ type
     descriptorSet: VkDescriptorSet
     pipelineLayout: VkPipelineLayout
     pipeline: VkPipeline
+    lcdPipeline: VkPipeline
+      ## Same as `pipeline` with dual-source blending, for LCD text batches.
     vertShader: VkShaderModule
     fragShader: VkShaderModule
+    lcdFragShader: VkShaderModule
 
     commandPool: VkCommandPool
     commandBuffer: VkCommandBuffer
@@ -810,6 +819,9 @@ proc destroyPipelineObjects(ctx: VulkanContext) =
   if ctx.pipeline != vkNullPipeline:
     ctx.vk.vkDestroyPipeline(ctx.device, ctx.pipeline, nil)
     ctx.pipeline = vkNullPipeline
+  if ctx.lcdPipeline != vkNullPipeline:
+    ctx.vk.vkDestroyPipeline(ctx.device, ctx.lcdPipeline, nil)
+    ctx.lcdPipeline = vkNullPipeline
   if ctx.pipelineLayout != vkNullPipelineLayout:
     ctx.vk.vkDestroyPipelineLayout(ctx.device, ctx.pipelineLayout, nil)
     ctx.pipelineLayout = vkNullPipelineLayout
@@ -1192,6 +1204,51 @@ proc createPipeline(ctx: VulkanContext) =
   checkVkResult ctx.vk.vkCreateGraphicsPipelines(
     ctx.device, 0.VkPipelineCache, 1, pipelineInfo.addr, nil, ctx.pipeline.addr
   )
+
+  if ctx.dualSrcBlendSupported:
+    if ctx.lcdFragShader == vkNullShaderModule:
+      let lcdFragInfo = newVkShaderModuleCreateInfo(code = sdfLcdFragSpv)
+      ctx.lcdFragShader = ctx.vk.createShaderModule(ctx.device, lcdFragInfo)
+    let lcdFragStage = newVkPipelineShaderStageCreateInfo(
+      stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+      module = ctx.lcdFragShader,
+      pName = "main",
+      pSpecializationInfo = nil,
+    )
+    # The shader's second output holds a coverage for each color channel, so
+    # LCD glyphs blend red, green and blue separately.
+    let lcdBlendAttachment = newVkPipelineColorBlendAttachmentState(
+      blendEnable = VkBool32(VkTrue),
+      srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+      dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR,
+      colorBlendOp = VK_BLEND_OP_ADD,
+      srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+      dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA,
+      alphaBlendOp = VK_BLEND_OP_ADD,
+      colorWriteMask = colorBlendAttachment.colorWriteMask,
+    )
+    var lcdColorBlending = colorBlending
+    lcdColorBlending.pAttachments = lcdBlendAttachment.unsafeAddr
+    let lcdPipelineInfo = newVkGraphicsPipelineCreateInfo(
+      stages = [vertStage, lcdFragStage],
+      pVertexInputState = unsafeAddr vertexInputInfo,
+      pInputAssemblyState = unsafeAddr inputAssembly,
+      pTessellationState = nil,
+      pViewportState = unsafeAddr viewportState,
+      pRasterizationState = unsafeAddr rasterizer,
+      pMultisampleState = unsafeAddr multisampling,
+      pDepthStencilState = nil,
+      pColorBlendState = unsafeAddr lcdColorBlending,
+      pDynamicState = unsafeAddr dynamicState,
+      layout = ctx.pipelineLayout,
+      renderPass = ctx.renderPass,
+      subpass = 0,
+      basePipelineHandle = 0.VkPipeline,
+      basePipelineIndex = -1,
+    )
+    checkVkResult ctx.vk.vkCreateGraphicsPipelines(
+      ctx.device, 0.VkPipelineCache, 1, lcdPipelineInfo.addr, nil, ctx.lcdPipeline.addr
+    )
 
 proc createSwapchain(ctx: VulkanContext, width, height: int32) =
   if ctx.surface == vkNullSurface:
@@ -2079,11 +2136,19 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
   for name in extensionNames:
     deviceExtensions.add(name.cstring)
 
+  # Dual-source blending lets LCD text blend each color channel separately.
+  var enabledFeatures: VkPhysicalDeviceFeatures
+  ctx.dualSrcBlendSupported =
+    ctx.vk.vkGetPhysicalDeviceFeatures != nil and
+    ctx.vk.getPhysicalDeviceFeatures(ctx.physicalDevice).dualSrcBlend == VkBool32(
+      VkTrue
+    )
+  enabledFeatures.dualSrcBlend = VkBool32(ctx.dualSrcBlendSupported)
   let deviceInfo = newVkDeviceCreateInfo(
     queueCreateInfos = queueCreateInfos,
     pEnabledLayerNames = [],
     pEnabledExtensionNames = deviceExtensions,
-    enabledFeatures = [],
+    enabledFeatures = [enabledFeatures],
   )
   ctx.device = ctx.vk.createDevice(ctx.physicalDevice, deviceInfo)
   when HasVulkanDmabuf:
@@ -2244,6 +2309,7 @@ proc flush(ctx: VulkanContext) =
     # drop queued quads so they don't accumulate into overflow asserts.
     ctx.quadCount = 0
     ctx.batchHasRectMask = false
+    ctx.batchHasLcdText = false
     return
   if ctx.atlasDirty:
     if ctx.renderPassBegun:
@@ -2339,9 +2405,12 @@ proc flush(ctx: VulkanContext) =
   ctx.descriptorSet = ctx.allocateFrameDescriptorSet(ctx.descriptorSetLayout)
   ctx.updateDescriptorSet(vsUpload, fsUpload)
 
-  ctx.vk.vkCmdBindPipeline(
-    ctx.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, ctx.pipeline
-  )
+  # Transparent targets use mean coverage so the result can be composited.
+  let lcdBlend =
+    ctx.frameHasOpaqueBackdrop and ctx.batchHasLcdText and not ctx.maskBegun and
+    ctx.lcdPipeline != vkNullPipeline
+  let pipeline = if lcdBlend: ctx.lcdPipeline else: ctx.pipeline
+  ctx.vk.vkCmdBindPipeline(ctx.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
 
   let vbs = [vertexUpload.buffer.handle]
   let offs = [vertexUpload.offset]
@@ -2360,12 +2429,14 @@ proc flush(ctx: VulkanContext) =
   ctx.vk.vkCmdDrawIndexed(ctx.commandBuffer, indexCount, 1, 0, 0, 0)
   ctx.quadCount = 0
   ctx.batchHasRectMask = false
+  ctx.batchHasLcdText = false
 
 proc checkBatch(ctx: VulkanContext) =
   if not ctx.commandRecording:
     # Keep CPU-side batch empty when Vulkan recording is unavailable.
     ctx.quadCount = 0
     ctx.batchHasRectMask = false
+    ctx.batchHasLcdText = false
     return
   if ctx.quadCount >= ctx.maxQuads:
     ctx.flush()
@@ -3030,8 +3101,14 @@ proc drawUvRect(ctx: VulkanContext, at, to: Vec2, uvAt, uvTo: Vec2, color: Color
   inc ctx.quadCount
 
 proc drawUvRect(
-    ctx: VulkanContext, at, to: Vec2, uvAt, uvTo: Vec2, colors: array[4, ColorRGBA]
+    ctx: VulkanContext,
+    at, to: Vec2,
+    uvAt, uvTo: Vec2,
+    colors: array[4, ColorRGBA],
+    mode = 0,
 ) =
+  ## Adds an image rect with explicit per-vertex colors, drawn with the
+  ## shader's sdf `mode` (plain atlas sampling by default).
   ctx.checkBatch()
   assert ctx.quadCount < ctx.maxQuads
 
@@ -3090,9 +3167,9 @@ proc drawUvRect(
   ctx.sdfFactors.setVert2(offset + 3, defaultFactors)
 
   when defined(emscripten):
-    let modeVal = 0.0'f32
+    let modeVal = mode.float32
   else:
-    let modeVal = 0'u16
+    let modeVal = mode.uint16
   ctx.sdfModeAttr[offset + 0] = modeVal
   ctx.sdfModeAttr[offset + 1] = modeVal
   ctx.sdfModeAttr[offset + 2] = modeVal
@@ -3231,6 +3308,27 @@ method drawImage*(
       rect.wh * ctx.atlasSize.float32
   let (uvAt, uvTo) = imageUvBounds(rect, flipY)
   ctx.drawUvRect(pos, pos + drawSize, uvAt, uvTo, colors)
+
+const sdfModeAtlasLcd = 22
+  ## Shader mode for glyph images that hold subpixel coverage in red, green
+  ## and blue; see `sdf.frag.glsl`.
+
+method drawGlyphImage*(
+    ctx: VulkanContext, imageId: Hash, pos: Vec2, colors: array[4, ColorRGBA]
+) =
+  var rect: Rect
+  if not ctx.tryGetImageRect(imageId, rect):
+    return
+  let
+    to = pos + rect.wh * ctx.atlasSize.float32
+    (uvAt, uvTo) = imageUvBounds(rect, false)
+  if not (ctx.textLcdFilteringEnabled and ctx.dualSrcBlendSupported):
+    ctx.drawUvRect(pos, to, uvAt, uvTo, colors)
+    return
+  ctx.drawUvRect(pos, to, uvAt, uvTo, colors, sdfModeAtlasLcd)
+  if not ctx.maskBegun and ctx.opacityGroups.len == 0:
+    # Opacity groups start transparent and require scalar coverage.
+    ctx.batchHasLcdText = true
 
 method drawImageAdj*(
     ctx: VulkanContext,
@@ -4042,6 +4140,7 @@ proc beginFrame*(
     else:
       rgba(0, 0, 0, 255).color
 
+  ctx.frameHasOpaqueBackdrop = ctx.frameClearColor.a >= 1.0'f32
   ctx.ensureGpuRuntime()
 
   when HasVulkanDmabuf:
@@ -4330,6 +4429,9 @@ proc destroyGpu(ctx: VulkanContext) =
   if ctx.fragShader != vkNullShaderModule:
     ctx.vk.destroyShaderModule(ctx.device, ctx.fragShader)
     ctx.fragShader = vkNullShaderModule
+  if ctx.lcdFragShader != vkNullShaderModule:
+    ctx.vk.destroyShaderModule(ctx.device, ctx.lcdFragShader)
+    ctx.lcdFragShader = vkNullShaderModule
   if ctx.blurVertShader != vkNullShaderModule:
     ctx.vk.destroyShaderModule(ctx.device, ctx.blurVertShader)
     ctx.blurVertShader = vkNullShaderModule
@@ -4531,6 +4633,8 @@ proc newContext*(
   result.renderPass = vkNullRenderPass
   result.vertShader = vkNullShaderModule
   result.fragShader = vkNullShaderModule
+  result.lcdFragShader = vkNullShaderModule
+  result.lcdPipeline = vkNullPipeline
   result.frameSize = vec2(1.0'f32, 1.0'f32)
   result.proj = mat4()
   result.pendingMaskRect = rect(0.0'f32, 0.0'f32, 0.0'f32, 0.0'f32)
@@ -4845,6 +4949,10 @@ method pixelScale*(ctx: VulkanContext): float32 =
 
 method textLcdFilteringEnabled*(ctx: VulkanContext): bool =
   ctx.textLcdFilteringEnabled
+
+method supportsLcdText*(ctx: VulkanContext): bool =
+  ## LCD text needs the device's dualSrcBlend feature.
+  ctx.dualSrcBlendSupported
 
 method setTextLcdFilteringEnabled*(ctx: VulkanContext, enabled: bool) =
   ctx.textLcdFilteringEnabled = enabled

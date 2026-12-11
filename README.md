@@ -1558,6 +1558,21 @@ sampling to pre-baked 10-step glyph variants for A/B comparison.
 
 These are implemented for OpenGL and Vulkan backends. Other backends ignore them for now.
 
+LCD filtering renders text for the subpixels of an LCD panel. FigDraw draws
+each glyph's coverage at three times the horizontal resolution, filters it
+with FreeType's default five-tap LCD filter, and stores the left, middle and
+right subpixel coverage in a glyph image's red, green and blue. The shaders
+blend each color channel with its own coverage through dual-source blending.
+OpenGL needs the desktop GLSL 3.30 profile; Vulkan needs the device's
+`dualSrcBlend` feature. Without them, `renderer.ctx.supportsLcdText()` is false
+and text renders in grayscale. `setTextLcdLayout(TextLcdLayout.Bgr)` selects
+panels whose subpixels run blue, green, red.
+
+LCD text requires an opaque backdrop. Transparent frames and opacity groups
+blend glyphs with their mean coverage. Mask passes also use scalar coverage.
+LCD text suits low-resolution displays. On high-density displays grayscale
+text is usually as sharp without color fringes.
+
 With the `textBackendHarfnim` feature, glyph images are also hinted for their
 pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs
 vertically. `setTextHinting(TextHinting.Full)` fits both axes and places

@@ -11,6 +11,7 @@ import ./fignodes
 import ./renderfragments
 import ./common/fontglyphs
 import ./common/typefaces
+from ./common/textbackends/state import textLcdLayout
 export figbackend
 
 when figdrawTextBackend == "harfnim":
@@ -542,7 +543,8 @@ proc roundGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2) =
 proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} =
   ## Render characters (glyphs)
   let
-    lcdFiltering = ctx.textLcdFilteringEnabled()
+    lcdFiltering = ctx.textLcdFilteringEnabled() and ctx.supportsLcdText()
+    lcdLayout = textLcdLayout()
     subpixelPositioning = ctx.textSubpixelPositioningEnabled()
     glyphVariantSubpixelPositioning =
       subpixelPositioning and ctx.textSubpixelGlyphVariantsEnabled()
@@ -608,17 +610,14 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         if snapBaseline:
           glyphPos.y -=
             hintedGlyphBaselineY(glyph.descent.scaled(), glyph.imageOffset.y.scaled())
+      glyphPos.x -= lcdImagePadding(lcdFiltering)
 
-      let glyphId =
-        glyph.hash(lcdFiltering = lcdFiltering, subpixelVariant = subpixelVariant)
+      let glyphId = glyph.glyphImageHash(lcdFiltering, lcdLayout, subpixelVariant)
 
       ctx.setTextSubpixelShift(subpixelShift)
       if glyphId notin ctx.entries:
-        let img = glyph.generateGlyph(
-          lcdFiltering = lcdFiltering,
-          subpixelVariant = subpixelVariant,
-          force = true,
-          upload = false,
+        let img = glyph.generateGlyphWithLcdLayout(
+          lcdFiltering, lcdLayout, subpixelVariant, force = true, upload = false
         )
         if img != nil:
           ctx.putImage(glyphId, img)
@@ -629,7 +628,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
           ctx.setTextSubpixelShift(0.0'f32)
           continue
 
-      ctx.drawImage(glyphId, glyphPos, glyph.fill.gradientColors(), false)
+      ctx.drawGlyphImage(glyphId, glyphPos, glyph.fill.gradientColors())
       if subpixelPositioning:
         ctx.setTextSubpixelShift(0.0'f32)
   ctx.setTextSubpixelShift(0.0'f32)
