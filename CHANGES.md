@@ -12,8 +12,8 @@
   turns it off; other text backends stay unhinted. Glyph images reserve two
   device pixels above glyphs that reach the top of the line, since hinting
   can raise them.
-- Require HarfNim 0.3.2 or later and track the Harfbuzzy hinted-outline
-  branch until Harfbuzzy 0.8.2 is available.
+- The `textBackendHarfnim` feature requires HarfNim 0.3.2 or later and
+  Harfbuzzy 0.8.2 or later.
 
 ## 0.53.2
 
