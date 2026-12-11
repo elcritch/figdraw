@@ -456,7 +456,10 @@ proc cachedGlyphExtents(
   harfbuzzGlyphExtentsCache[key] = result
 
 proc imageOffsetForGlyph(
-    fontInfo: HarfbuzzFontInfo, glyphId: hb.Codepoint, scale: float32
+    fontInfo: HarfbuzzFontInfo,
+    glyphId: hb.Codepoint,
+    scale: float32,
+    hinting: TextHinting,
 ): Vec2 =
   let
     font = fontInfo.glyphFont
@@ -468,19 +471,14 @@ proc imageOffsetForGlyph(
     x1 = x0 + extents.width.float32 * scale
     y0 = font.descentAdj - extents.yBearing.float32 * scale
     y1 = y0 - extents.height.float32 * scale
-    hintHeadroom =
-      # Hinting can raise a glyph's top by over a pixel; leave two device
-      # pixels above it so the image does not clip.
-      when figdrawTextBackend == "harfnim":
-        if glyphHintingActive(GlyphRasterBackend.Harfnim):
-          2.0'f32 * max(1.0'f32, 1.0'f32 / figUiScale())
-        else:
-          0.0'f32
-      else:
-        0.0'f32
-  vec2(
-    floor(min(0.0'f32, min(x0, x1))), floor(min(0.0'f32, min(y0, y1) - hintHeadroom))
-  )
+    top = min(y0, y1)
+  result = vec2(floor(min(0.0'f32, min(x0, x1))), floor(min(0.0'f32, top)))
+  when figdrawTextBackend == "harfnim":
+    if hinting == TextHinting.Light:
+      # Leave room for upward hinting in whole device pixels so the
+      # unhinted fallback keeps the same sampling phase.
+      let paddingPx = ceil(max(0.0'f32, 2.0'f32 - (top - result.y).scaled()))
+      result.y -= paddingPx.descaled()
 
 proc toHarfbuzzFeatures(features: openArray[FontFeature]): seq[hb.Feature] =
   for feature in features:
@@ -643,7 +641,7 @@ func placedRuneSkipsRaster(rune: Rune): bool =
     codepoint in 0xFE00'u32 .. 0xFE0F'u32 or codepoint in 0xE0100'u32 .. 0xE01EF'u32
 
 proc resolvePlacedGlyph*(
-    font: FigFont, rune: Rune
+    font: FigFont, rune: Rune, hinting = textHinting()
 ): tuple[
   glyphFont: GlyphFont,
   glyphId: FontGlyphId,
@@ -680,16 +678,16 @@ proc resolvePlacedGlyph*(
   if glyphId != 0 or not result.skipsRaster:
     let scale = selected.typeface.pxScale(resolvedFont)
     result.advance = selected.typeface.font.horizontalAdvance(glyphId).float32 * scale
-    result.imageOffset = imageOffsetForGlyph(selected, glyphId, scale)
+    result.imageOffset = imageOffsetForGlyph(selected, glyphId, scale, hinting)
 
-proc harfbuzzHyphenResolver(): HyphenResolver =
+proc harfbuzzHyphenResolver(hinting: TextHinting): HyphenResolver =
   ## Visible hyphens in the font of the glyph that precedes a break.
   result = proc(fontId: FontId): HyphenGlyph =
     var font: FigFont
     if not tryGetFigFont(fontId, font):
       return
     try:
-      let placed = resolvePlacedGlyph(font, Rune('-'))
+      let placed = resolvePlacedGlyph(font, Rune('-'), hinting)
       if placed.glyphId != FontGlyphId(0):
         result = HyphenGlyph(
           found: true,
@@ -766,6 +764,7 @@ proc appendShapedGroup(
     decoded: DecodedSource,
     group: ShapedGroup,
     groupText: string,
+    hinting: TextHinting,
     pen: var Vec2,
     safeBreakAfter: var seq[bool],
     glyphText: var string,
@@ -822,7 +821,7 @@ proc appendShapedGroup(
           selectionWidth = max(abs(advance.x), 0.0'f32)
           selection =
             rect(drawPos.x, drawPos.y, selectionWidth, fontInfo.glyphFont.lineHeight)
-          imageOffset = fontInfo.imageOffsetForGlyph(glyph.codepoint, scale)
+          imageOffset = fontInfo.imageOffsetForGlyph(glyph.codepoint, scale, hinting)
 
         data.addGlyphSpan(fontInfo.glyphFont, color)
         data.arrangedGlyphs.add ArrangedGlyph(
@@ -833,6 +832,7 @@ proc appendShapedGroup(
           source: source,
           rune: rune,
           isWhitespace: isWhitespace,
+          hinting: hinting,
           pos: pos,
           advance: advance,
           offset: offset,
@@ -859,7 +859,13 @@ proc typesetPrepared(
     AppMainThread
   # Shaping emits about one glyph per rune; reserving up front avoids
   # regrowing the per-glyph seqs while appending.
-  let glyphCapacity = decoded.runes.len
+  let
+    glyphCapacity = decoded.runes.len
+    hinting =
+      when figdrawTextBackend == "harfnim":
+        textHinting()
+      else:
+        TextHinting.Light
   result = initGlyphArrangement(
     contentHash = contentHash,
     textLayout = FigTextLayout(
@@ -892,8 +898,8 @@ proc typesetPrepared(
         if result.arrangedGlyphs.len == 0:
           pen.y = baseline
         result.edit().appendShapedGroup(
-          decoded, group, groupText, pen, safeBreakAfter, glyphText, rightToLeft,
-          directionKnown,
+          decoded, group, groupText, hinting, pen, safeBreakAfter, glyphText,
+          rightToLeft, directionKnown,
         )
 
     if result.arrangedGlyphs.len == glyphStart and paragraphs.len > 1 and
@@ -921,7 +927,7 @@ proc typesetPrepared(
   result.runes = initArrangementRunes(glyphText)
   let styled = layoutParagraphs.hasLayoutStyle()
   let lines = result.breakParagraphLines(
-    layoutParagraphs, safeBreakAfter, box.w, wrap, harfbuzzHyphenResolver()
+    layoutParagraphs, safeBreakAfter, box.w, wrap, harfbuzzHyphenResolver(hinting)
   )
   if wrap or paragraphs.len > 1 or result.arrangedGlyphs.len == 0 or styled:
     result.edit().reflowParagraphLines(lines, layoutParagraphs, box.w, wrap)
@@ -941,7 +947,10 @@ proc typesetPrepared(
   result.bounding = content.bounding
   if minContent:
     result.edit().minSize.y = max(result.minSize.y, result.bounding.h)
-  result.contentHash = hash((result.contentHash, resolvedFonts))
+  when figdrawTextBackend == "harfnim":
+    result.contentHash = hash((result.contentHash, resolvedFonts, hinting))
+  else:
+    result.contentHash = hash((result.contentHash, resolvedFonts))
 
   when figdrawTextBackend == "hybrid" or runtimeTextBackends:
     if rasterize and selectedTextBackend() == TextBackendKind.Hybrid:

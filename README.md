@@ -1560,9 +1560,9 @@ These are implemented for OpenGL and Vulkan backends. Other backends ignore them
 With the `textBackendHarfnim` feature, glyph images are also hinted for their
 pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs to
 the pixel grid vertically, using the font's TrueType bytecode or HarfNim's
-automatic hinter; `setTextHinting(TextHinting.None)` turns it off. It applies
-on every renderer backend. Set it before typesetting, since glyph images are
-cached per mode and laid-out text keeps its image offsets.
+automatic hinter; `setTextHinting(TextHinting.None)` turns it off. The
+setting applies to new layouts on every renderer backend. Existing layouts
+keep their hinting mode and use the glyph images cached for that mode.
 
 ## Experimental Native Dynamic Library
 

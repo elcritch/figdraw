@@ -42,6 +42,7 @@ type GlyphPosition* = ref object ## Represents a glyph position after typesettin
   source*: GlyphSourceRange
   rune*: Rune
   isWhitespace*: bool
+  hinting*: TextHinting = TextHinting.Light ## Hinting retained from the layout.
   pos*: Vec2 # Where to draw the image character.
   imageOffset*: Vec2
   rect*: Rect
@@ -68,8 +69,8 @@ proc hash*(
     variant = clampGlyphVariantSubpixelStep(subpixelVariant)
     raster = effectiveGlyphRaster(glyph.rasterBackend)
   result = hash((2344, glyph.fontId, glyph.glyphId, raster, lcdFiltering, variant))
-  if glyphHintingActive(raster):
-    result = result !& hash(textHinting())
+  if raster == GlyphRasterBackend.Harfnim:
+    result = result !& hash(glyph.hinting)
     result = !$result
 
 proc generateGlyph*(
@@ -107,6 +108,7 @@ proc generateGlyph*(
         subpixelVariant = variant,
         subpixelSteps = glyphVariantSubpixelSteps,
         upload = upload,
+        hinting = glyph.hinting,
       )
   when figdrawTextBackend == "uirelays":
     return
@@ -249,6 +251,7 @@ iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
           source: arranged.source,
           rune: arranged.rune,
           isWhitespace: arranged.isWhitespace,
+          hinting: arranged.hinting,
           pos: arranged.pos,
           imageOffset: arranged.imageOffset,
           rect: arranged.rect,

@@ -91,6 +91,7 @@ proc renderGlyphIdGlyph*(
     subpixelVariant = 0,
     subpixelSteps = 10,
     upload = true,
+    hinting = textHinting(),
 ): Image {.discardable.} =
   ## Renders one glyph by shaped font glyph id through HarfBuzz draw callbacks.
   let handles = cachedHbFont(fontId)
@@ -106,11 +107,10 @@ proc renderGlyphIdGlyph*(
     path: Path
     hinted = false
   when figdrawTextBackend == "harfnim":
-    if glyphHintingActive(GlyphRasterBackend.Harfnim):
-      # Hinted outlines arrive in device pixels. An empty result (a pixel
-      # size too large to hint) falls back to the unhinted outline.
-      let commands = handles.font.hintedGlyphOutline(uint32(glyphId), ppem)
-      if commands.len > 0:
+    if hinting == TextHinting.Light:
+      var outcome: hb.HintOutcome
+      let commands = handles.font.hintedGlyphOutline(uint32(glyphId), ppem, outcome)
+      if outcome in {hb.HintOutcome.hoInterpreter, hb.HintOutcome.hoAutohint}:
         path = commands.toPath()
         hinted = true
   if not hinted:

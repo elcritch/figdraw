@@ -1,5 +1,7 @@
 ## Text backend configuration and per-thread selection.
 
+import std/atomics
+
 type
   TextBackendKind* {.pure.} = enum
     Pixie
@@ -133,21 +135,17 @@ proc selectTextBackend*(backend: TextBackendKind) =
   else:
     doAssert backend == currentTextBackend()
 
-var textHintingMode = TextHinting.Light
+var textHintingMode: Atomic[TextHinting]
+textHintingMode.store(TextHinting.Light, moRelaxed)
 
 proc textHinting*(): TextHinting =
-  ## Hinting used for new glyph images; `Light` by default.
-  textHintingMode
+  ## Hinting used for new layouts, with `Light` as the default.
+  textHintingMode.load(moRelaxed)
 
 proc setTextHinting*(hinting: TextHinting) =
-  ## Sets the hinting for glyph images made from now on, on every thread.
-  ## Glyph images are cached per hinting mode, and text laid out before the
-  ## change keeps its image offsets, so set it before typesetting.
-  textHintingMode = hinting
-
-proc glyphHintingActive*(backend: GlyphRasterBackend): bool =
-  ## True when glyphs from `backend` are rasterized hinted.
-  backend == GlyphRasterBackend.Harfnim and textHinting() != TextHinting.None
+  ## Sets the hinting for future layouts on every thread. Existing layouts
+  ## retain their hinting so their glyph images match their image offsets.
+  textHintingMode.store(hinting, moRelaxed)
 
 proc currentGlyphRaster*(): GlyphRasterBackend =
   if currentTextBackend() == TextBackendKind.Harfbuzzy:

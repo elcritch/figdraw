@@ -97,6 +97,7 @@ type
     source*: GlyphSourceRange
     rune*: Rune
     isWhitespace*: bool
+    hinting*: TextHinting
     pos*: Vec2
     imageOffset*: Vec2
     rect*: Rect
@@ -256,8 +257,9 @@ Raster dispatch follows the selected backend:
   drawing glyph outlines.
 - `harfnim` renders by glyph id like `harfbuzzy`, but asks HarfNim for an
   outline hinted for the glyph's pixel size (`TextHinting.Light` by default)
-  and puts the baseline on a whole pixel of the glyph image, so hinted edges
-  stay on the device pixel grid. The hinting mode is part of the glyph hash.
+  and puts the baseline on a whole pixel when grid fitting succeeds. A font
+  that declines hinting keeps its unhinted baseline and outline. Each layout
+  keeps its hinting mode, which is part of the glyph hash.
 - `pixie` and `hybrid` render through Pixie's rune raster path.
 
 Selection and hit testing use source ranges, not glyph ids.

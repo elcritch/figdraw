@@ -92,6 +92,7 @@ type
     source*: GlyphSourceRange
     rune*: Rune ## Cheap first/source rune for compatibility and diagnostics.
     isWhitespace*: bool
+    hinting*: TextHinting = TextHinting.Light ## Hinting used by the HarfNim rasterizer.
     pos*: Vec2
     advance*: Vec2
     offset*: Vec2
