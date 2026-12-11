@@ -19,6 +19,8 @@ when defined(macosx):
   import siwin/platforms/cocoa/window as siCocoaWindow
   when UseMetalBackend or UseVulkanBackend:
     import ./siwinmetal as siwinmetal
+  when UseMetalBackend:
+    import metalx/objc_owned
 when defined(linux) or defined(bsd):
   import siwin/platforms/x11/window as siX11Window
   import siwin/platforms/wayland/window as siWaylandWindow
@@ -536,11 +538,19 @@ type
   SiwinPresentationTarget* = object
     ## Main-thread-owned presentation state for a renderer that encodes frames
     ## on another thread. The renderer retains its own copy of the Metal layer;
-    ## this value exists solely so the window host can keep its geometry current.
+    ## this value exists so the window host can keep its geometry current and
+    ## present deferred frames.
     when UseMetalBackend and defined(macosx):
       metalLayer*: MetalLayerHandle
     when UseVulkanBackend and defined(macosx):
       vulkanMetalLayer*: MetalLayerHandle
+
+  SiwinDeferredPresent* = object
+    ## A rendered frame whose GPU work has finished but which has not been
+    ## presented yet. It may move to the window's thread, which presents it with
+    ## `presentWithTransaction`. Dropping it discards the frame.
+    when UseMetalBackend and defined(macosx):
+      drawable: ObjcOwned[MTLDrawable]
 
 when defined(macosx):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
@@ -802,6 +812,44 @@ proc updatePresentationTarget*(target: SiwinPresentationTarget, window: Window) 
   when UseVulkanBackend and defined(macosx):
     if not target.vulkanMetalLayer.layer.isNil and not window.isNil:
       target.vulkanMetalLayer.updateMetalLayer(window)
+
+proc deferNextPresent*(renderer: FigRenderer[SiwinRenderBackend]) =
+  ## Keeps the next frame for `takeDeferredPresent` instead of presenting it.
+  ## Rendering returns once the GPU has finished that frame. Only Metal
+  ## layers on macOS defer; other backends present the frame as usual.
+  when UseMetalBackend and defined(macosx):
+    if not renderer.isNil and not renderer.ctx.isNil:
+      renderer.ctx.deferNextPresent()
+  else:
+    discard renderer
+
+proc takeDeferredPresent*(
+    renderer: FigRenderer[SiwinRenderBackend]
+): SiwinDeferredPresent =
+  ## Returns the frame kept by `deferNextPresent`; it is empty when the backend
+  ## presented the frame itself or had no drawable. Taking also cancels a
+  ## request whose frame never ended.
+  when UseMetalBackend and defined(macosx):
+    if not renderer.isNil and not renderer.ctx.isNil:
+      result.drawable = renderer.ctx.takeDeferredDrawable()
+  else:
+    discard renderer
+
+proc isEmpty*(present: SiwinDeferredPresent): bool =
+  when UseMetalBackend and defined(macosx): present.drawable.isNil else: true
+
+proc presentWithTransaction*(
+    target: SiwinPresentationTarget, present: sink SiwinDeferredPresent
+) =
+  ## Presents a deferred frame in the calling thread's current Core Animation
+  ## transaction. Call it from the thread that owns the window. While AppKit
+  ## resizes a window, the frame then appears together with its new size.
+  when UseMetalBackend and defined(macosx):
+    if not present.drawable.isNil:
+      target.metalLayer.presentWithTransaction(present.drawable.borrow)
+  else:
+    discard target
+    discard present
 
 func backendSupportsDedicatedRenderThread*(kind: RendererBackendKind): bool =
   ## Whether this build can present this backend from a dedicated thread.

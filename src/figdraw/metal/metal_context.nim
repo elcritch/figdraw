@@ -91,6 +91,8 @@ type MetalContext* = ref object of figbackend.BackendContext # Metal objects
   # Optional presentation target.
   # Windowing code owns attaching/sizing this layer.
   presentLayer*: CAMetalLayer
+  deferPresent: bool
+  deferredDrawable: ObjcOwned[MTLDrawable]
 
   # Render targets
   offscreenTexture: ObjcOwned[MTLTexture]
@@ -2010,6 +2012,7 @@ method endFrame*(ctx: MetalContext) =
   ctx.flush()
   ctx.endEncoder()
 
+  var deferredDrawable: CAMetalDrawable
   if not ctx.presentLayer.isNil:
     var drawable = ctx.presentLayer.nextDrawable()
     if drawable.isNil and not ctx.lastCommitted.isNil:
@@ -2029,10 +2032,21 @@ method endFrame*(ctx: MetalContext) =
         setFragmentTexture(enc, ctx.offscreenTexture.borrow, 0)
         drawPrimitives(enc, MTLPrimitiveTypeTriangle, 0, 3)
         endEncoding(enc)
-      presentDrawable(ctx.commandBuffer.borrow, cast[MTLDrawable](drawable))
+      if ctx.deferPresent:
+        deferredDrawable = drawable
+      else:
+        presentDrawable(ctx.commandBuffer.borrow, cast[MTLDrawable](drawable))
 
   commit(ctx.commandBuffer.borrow)
   ctx.lastCommitted = ctx.commandBuffer
+  ctx.deferPresent = false
+  if not deferredDrawable.isNil:
+    # Apple's pattern for `presentsWithTransaction` waits only until the frame
+    # is scheduled, but a busy GPU can then finish it after the transaction
+    # that shows it, briefly exposing stale content. Retain the drawable before
+    # this frame's autorelease pool drains.
+    waitUntilCompleted(ctx.commandBuffer.borrow)
+    ctx.deferredDrawable.resetBorrowed(cast[MTLDrawable](deferredDrawable))
 
   var inFlight = InFlightFrame()
   inFlight.commandBuffer = ctx.commandBuffer
@@ -2103,6 +2117,19 @@ method setPresentLayer*(ctx: MetalContext, layer: CAMetalLayer) =
   ## Optional: set a CAMetalLayer to present the offscreen result into.
   ## The caller is responsible for attaching/sizing/configuring the layer.
   ctx.presentLayer = layer
+
+method deferNextPresent*(ctx: MetalContext) =
+  ## Makes the next `endFrame` keep its drawable instead of presenting it.
+  ## `endFrame` then returns once the GPU has finished the frame, and the
+  ## caller presents the drawable from `takeDeferredDrawable`, for example in
+  ## the window thread's Core Animation transaction during a resize.
+  ctx.deferPresent = true
+
+method takeDeferredDrawable*(ctx: MetalContext): ObjcOwned[MTLDrawable] =
+  ## Returns the drawable kept by `deferNextPresent`, or nil when the frame had
+  ## no drawable. Also cancels a deferral whose frame never ended.
+  ctx.deferPresent = false
+  result = move ctx.deferredDrawable
 
 proc readPixels*(ctx: MetalContext, frame: Rect = rect(0, 0, 0, 0)): Image =
   if ctx.lastCommitted.isNil:

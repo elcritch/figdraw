@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- On macOS, a Metal frame's presentation can be deferred to the thread that
+  owns the window. After `deferNextPresent`, the next frame keeps its drawable
+  until the GPU has finished it. `takeDeferredPresent` returns it, and
+  `presentWithTransaction` presents it in that thread's Core Animation
+  transaction. A resize handler can then show the new window size and the
+  frame rendered for it together, even when that frame was rendered on
+  another thread.
+
 ## 0.53.4
 
 - LCD filtering now renders real subpixel text in place of the earlier

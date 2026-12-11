@@ -16,7 +16,7 @@ export SharedFrameUnavailableError, SharedFrameBusyError
 export DmabufDescriptor, sharedframes.sharedDescriptor, sharedframes.close
 
 when UseMetalBackend:
-  import metalx/[cametal, metal]
+  import metalx/[cametal, metal, objc_owned]
 
 type RendererBackendKind* {.pure.} = enum
   rbOpenGL
@@ -760,6 +760,16 @@ when UseMetalBackend:
     nil
 
   method setPresentLayer*(impl: BackendContext, layer: CAMetalLayer) {.base.} =
+    discard
+
+  method deferNextPresent*(impl: BackendContext) {.base.} =
+    ## Keeps the next frame's drawable for `takeDeferredDrawable` instead of
+    ## presenting it. Backends without a presentation layer ignore this.
+    discard
+
+  method takeDeferredDrawable*(impl: BackendContext): ObjcOwned[MTLDrawable] {.base.} =
+    ## Returns the drawable kept by `deferNextPresent`, if any. Its frame has
+    ## finished rendering, so the caller only needs to present it.
     discard
 
 when UseVulkanBackend:
