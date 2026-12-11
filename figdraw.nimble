@@ -38,7 +38,7 @@ feature "textBackendHarfnimBidi":
   discard
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy#feat/hinted-glyph-outlines"
-  requires "gh:nimbase/harfnim#feat/hinted-glyph-outlines"
+  requires "gh:nimbase/harfnim >= 0.3.2"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":
