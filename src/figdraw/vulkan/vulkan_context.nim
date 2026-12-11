@@ -230,6 +230,10 @@ type
     activeSwapchainProfile: VulkanSwapchainProfile
     driverInfo: VulkanDriverInfo
     presentReady: bool
+    when defined(linux) or defined(bsd):
+      waitForPresent: bool
+      waitForNextPresent: bool
+      nextPresentId: uint64
 
     renderPass: VkRenderPass
     descriptorSetLayout: VkDescriptorSetLayout
@@ -2132,6 +2136,31 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
       extensionNames.add(
         dmabufDeviceExtensions(min(ctx.instanceApiVersion, deviceApiVersion))
       )
+  var deviceFeatures: pointer
+  when defined(linux) or defined(bsd):
+    const presentWaitExtensions = ["VK_KHR_present_id", "VK_KHR_present_wait"]
+    var
+      waitFeatures = VkPhysicalDevicePresentWaitFeaturesKHR(
+        sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR
+      )
+      idFeatures = VkPhysicalDevicePresentIdFeaturesKHR(
+        sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR,
+        pNext: waitFeatures.addr,
+      )
+    ctx.waitForPresent = false
+    if wantPresent and ctx.presentTargetKind == presentTargetXlib and
+        ctx.instanceApiVersion >= vkApiVersion1_1 and
+        not ctx.vk.vkGetPhysicalDeviceFeatures2.isNil and
+        checkDeviceExtensionSupport(ctx.vk, ctx.physicalDevice, @presentWaitExtensions):
+      var features = VkPhysicalDeviceFeatures2(
+        sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, pNext: idFeatures.addr
+      )
+      ctx.vk.vkGetPhysicalDeviceFeatures2(ctx.physicalDevice, features.addr)
+      if idFeatures.presentId == VkBool32(VkTrue) and
+          waitFeatures.presentWait == VkBool32(VkTrue):
+        extensionNames.add(presentWaitExtensions)
+        deviceFeatures = idFeatures.addr
+        ctx.waitForPresent = true
   var deviceExtensions: seq[cstring]
   for name in extensionNames:
     deviceExtensions.add(name.cstring)
@@ -2145,12 +2174,19 @@ proc ensureGpuRuntime(ctx: VulkanContext) =
     )
   enabledFeatures.dualSrcBlend = VkBool32(ctx.dualSrcBlendSupported)
   let deviceInfo = newVkDeviceCreateInfo(
+    pNext = deviceFeatures,
     queueCreateInfos = queueCreateInfos,
     pEnabledLayerNames = [],
     pEnabledExtensionNames = deviceExtensions,
     enabledFeatures = [enabledFeatures],
   )
   ctx.device = ctx.vk.createDevice(ctx.physicalDevice, deviceInfo)
+  when defined(linux) or defined(bsd):
+    if ctx.waitForPresent:
+      ctx.vk.vkWaitForPresentKHR = cast[typeof(ctx.vk.vkWaitForPresentKHR)](ctx.vk.vkGetDeviceProcAddr(
+        ctx.device, "vkWaitForPresentKHR"
+      ))
+      ctx.waitForPresent = not ctx.vk.vkWaitForPresentKHR.isNil
   when HasVulkanDmabuf:
     if ctx.dmabuf:
       ctx.vk.vkGetMemoryFdKHR = cast[typeof(ctx.vk.vkGetMemoryFdKHR)](ctx.vk.vkGetDeviceProcAddr(
@@ -4316,12 +4352,21 @@ when HasVulkanDmabuf:
         newException(SharedFrameUnavailableError, "This context cannot export frames")
     ctx.takeDmabufFrame()
 
+when defined(linux) or defined(bsd):
+  proc waitForNextX11Present*(ctx: VulkanContext) =
+    ## Synchronizes the next X11 frame with a pending window-manager resize.
+    ctx.waitForNextPresent = ctx.presentTargetKind == presentTargetXlib
+
 method endFrame*(ctx: VulkanContext) =
   assert ctx.frameBegun == true, "ctx.beginFrame was not called first."
   assert ctx.opacityGroups.len == 0, "Not all opacity groups have been ended."
   assert ctx.maskDepth == 0, "Not all masks have been popped."
   assert ctx.rectMaskStack.len == 0, "Not all rect masks have been popped."
   ctx.frameBegun = false
+
+  when defined(linux) or defined(bsd):
+    let synchronousPresent = ctx.waitForNextPresent
+    ctx.waitForNextPresent = false
 
   if not ctx.commandRecording:
     return
@@ -4367,12 +4412,22 @@ method endFrame*(ctx: VulkanContext) =
   )
   checkVkResult ctx.vk.vkQueueSubmit(ctx.queue, 1, submitInfo.addr, ctx.inFlightFence)
 
-  let presentInfo = newVkPresentInfoKHR(
+  var presentInfo = newVkPresentInfoKHR(
     waitSemaphores = signalSemaphores,
     swapchains = [ctx.swapchain],
     imageIndices = [ctx.acquiredImageIndex],
     results = @[],
   )
+  when defined(linux) or defined(bsd):
+    var presentId: VkPresentIdKHR
+    if synchronousPresent and ctx.waitForPresent:
+      inc ctx.nextPresentId
+      presentId = VkPresentIdKHR(
+        sType: VK_STRUCTURE_TYPE_PRESENT_ID_KHR,
+        swapchainCount: 1,
+        pPresentIds: ctx.nextPresentId.addr,
+      )
+      presentInfo.pNext = presentId.addr
   let presentResult = ctx.vk.vkQueuePresentKHR(ctx.presentQueue, presentInfo.addr)
   var presented = false
   if presentResult == VkErrorOutOfDateKhr:
@@ -4388,6 +4443,35 @@ method endFrame*(ctx: VulkanContext) =
     presented = true
 
   if presented:
+    when defined(linux) or defined(bsd):
+      if synchronousPresent:
+        # A compositor may be waiting for our acknowledgement. Bound these
+        # waits so an occluded window or unresponsive driver cannot stall it.
+        const resizePresentTimeoutNs = 250_000_000'u64
+        let status =
+          if ctx.waitForPresent:
+            ctx.vk.vkWaitForPresentKHR(
+              ctx.device, ctx.swapchain, ctx.nextPresentId, resizePresentTimeoutNs
+            )
+          else:
+            # Older drivers can only confirm the drawing work completed.
+            ctx.vk.vkWaitForFences(
+              ctx.device,
+              1,
+              ctx.inFlightFence.addr,
+              VkBool32(VkTrue),
+              resizePresentTimeoutNs,
+            )
+        case status
+        of VkSuccess:
+          discard
+        of VkTimeout:
+          debug "Timed out waiting for an X11 resize frame",
+            presentWait = ctx.waitForPresent
+        of VkErrorOutOfDateKhr:
+          ctx.swapchainOutOfDate = true
+        else:
+          checkVkResult status
     for retired in ctx.retiredSwapchains.mitems:
       if retired.replacementImage < 0:
         retired.replacementSwapchain = ctx.swapchain

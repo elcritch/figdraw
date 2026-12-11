@@ -72,8 +72,11 @@ const HasVulkanDmabuf* =
   (defined(linux) or defined(freebsd)) and not defined(emscripten)
 
 type VulkanDispatch* = ref object
-  when HasVulkanDmabuf:
+  when defined(linux) or defined(bsd):
     vkGetDeviceProcAddr*: typeof(vkGetDeviceProcAddr)
+    vkGetPhysicalDeviceFeatures2*: typeof(vkGetPhysicalDeviceFeatures2)
+    vkWaitForPresentKHR*: typeof(vkWaitForPresentKHR)
+  when HasVulkanDmabuf:
     vkGetImageSubresourceLayout*: typeof(vkGetImageSubresourceLayout)
     vkGetPhysicalDeviceFormatProperties*: typeof(vkGetPhysicalDeviceFormatProperties)
     vkGetMemoryFdKHR*: typeof(vkGetMemoryFdKHR)

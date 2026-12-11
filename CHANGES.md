@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- X11 resize frames can wait for Vulkan presentation before their window manager
+  is notified. Drivers without presentation waits use the rendering fence.
 - On macOS, a Metal frame's presentation can be deferred to the thread that
   owns the window. After `deferNextPresent`, the next frame keeps its drawable
   until the GPU has finished it. `takeDeferredPresent` returns it, and

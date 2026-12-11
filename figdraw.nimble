@@ -54,8 +54,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Includes libdecor popup parenting from siwin PR #67 (GNOME/Mutter).
-  requires "siwin#1500e22e1a57821c956b5d863f68ccffb66fc32f"
+  # Follow Siwin #68 until the synchronous resize changes are released.
+  requires "gh:elcritch/siwin#cocoa-synchronous-resize-render"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":

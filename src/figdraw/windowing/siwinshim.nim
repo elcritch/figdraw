@@ -823,6 +823,15 @@ proc deferNextPresent*(renderer: FigRenderer[SiwinRenderBackend]) =
   else:
     discard renderer
 
+proc synchronizeNextPresent*(renderer: FigRenderer[SiwinRenderBackend]) =
+  ## Prepares a resize frame for synchronized presentation. Metal hands its
+  ## drawable to the window thread. On X11, Vulkan waits on the render thread
+  ## before the window thread can acknowledge the resize.
+  renderer.deferNextPresent()
+  when (defined(linux) or defined(bsd)) and UseVulkanBackend:
+    if not renderer.isNil and renderer.ctx of VulkanContext:
+      VulkanContext(renderer.ctx).waitForNextX11Present()
+
 proc takeDeferredPresent*(
     renderer: FigRenderer[SiwinRenderBackend]
 ): SiwinDeferredPresent =
