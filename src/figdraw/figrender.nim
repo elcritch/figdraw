@@ -539,7 +539,7 @@ proc roundGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2) =
 proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} =
   ## Render characters (glyphs)
   let
-    lcdFiltering = ctx.textLcdFilteringEnabled()
+    lcdFiltering = ctx.textLcdFilteringEnabled() and ctx.supportsLcdText()
     subpixelPositioning = ctx.textSubpixelPositioningEnabled()
     glyphVariantSubpixelPositioning =
       subpixelPositioning and ctx.textSubpixelGlyphVariantsEnabled()
@@ -596,6 +596,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
           subpixelShift = fractionalX
       else:
         snap.roundGlyph(glyphPos)
+      glyphPos.x -= lcdImagePadding(lcdFiltering)
 
       let glyphId =
         glyph.hash(lcdFiltering = lcdFiltering, subpixelVariant = subpixelVariant)
@@ -617,7 +618,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
           ctx.setTextSubpixelShift(0.0'f32)
           continue
 
-      ctx.drawImage(glyphId, glyphPos, glyph.fill.gradientColors(), false)
+      ctx.drawGlyphImage(glyphId, glyphPos, glyph.fill.gradientColors())
       if subpixelPositioning:
         ctx.setTextSubpixelShift(0.0'f32)
   ctx.setTextSubpixelShift(0.0'f32)

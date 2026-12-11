@@ -10,6 +10,7 @@ import ./textbytes
 
 export TextBackendKind, GlyphRasterBackend, figdrawTextBackend, runtimeTextBackends
 export TextHinting, textHinting, setTextHinting
+export TextLcdLayout, textLcdLayout, setTextLcdLayout
 
 export uimaths
 export filltypes

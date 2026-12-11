@@ -16,7 +16,10 @@ when figdrawTextBackend == "uirelays":
   import ./textrasters/uirelays_raster
 import ./textrasters/pixie_raster
 
+{.push warning[Deprecated]: off.}
 export applyLcdFilter
+{.pop.}
+export lcdFromCoverage, lcdTransform, lcdCoverageWidth, lcdPadding
 
 proc clearGlyphRasterFontCache*(fontId: FontId) =
   when glyphIdRasterEnabled:
@@ -82,9 +85,20 @@ proc hash*(
     variant = glyph.glyphSubpixelVariant(subpixelVariant)
     raster = effectiveGlyphRaster(glyph.rasterBackend)
   result = hash((2344, glyph.fontId, glyph.glyphId, raster, lcdFiltering, variant))
+  if lcdFiltering:
+    result = result !& hash(textLcdLayout())
   if raster == GlyphRasterBackend.Harfnim:
     result = result !& hash(glyph.hinting)
+  if lcdFiltering or raster == GlyphRasterBackend.Harfnim:
     result = !$result
+
+proc lcdImagePadding*(lcdFiltering: bool): float32 =
+  ## Image pixels left of the glyph origin in glyph images rendered with
+  ## `lcdFiltering`; draw them this much further left.
+  when figdrawTextBackend == "uirelays":
+    0.0'f32
+  else:
+    if lcdFiltering: lcdPadding.float32 else: 0.0'f32
 
 proc generateGlyph*(
     glyph: GlyphPosition,

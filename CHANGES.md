@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.53.4
+
+- LCD filtering now renders real subpixel text in place of the earlier
+  grayscale blur. Glyph coverage is drawn at three times the horizontal
+  resolution and filtered with FreeType's five-tap LCD filter. The OpenGL
+  (desktop GLSL) and Vulkan (`dualSrcBlend`) shaders blend each color channel
+  with its own coverage through dual-source blending.
+- Add `setTextLcdLayout()` for RGB and BGR subpixel order.
+- Add `BackendContext.supportsLcdText()` and `drawGlyphImage()`. Text uses LCD
+  rendering when `textLcdFilteringEnabled()` and `supportsLcdText()` are both
+  true; otherwise it stays grayscale.
+- `applyLcdFilter()` is deprecated.
+
 ## 0.53.3
 
 - The `textBackendHarfnim` feature rasterizes glyphs hinted for their pixel

@@ -200,10 +200,16 @@ proc renderGlyphIdGlyph*(
     return nil
 
   try:
-    var image = newImage(imageWidth, imageHeight)
-    image.fillPath(path, parseSomePaint(rgba(255, 255, 255, 255)))
+    var image: Image
     if lcdFiltering:
-      image.applyLcdFilter()
+      var coverage = newImage(lcdCoverageWidth(imageWidth), imageHeight)
+      coverage.fillPath(
+        path, parseSomePaint(rgba(255, 255, 255, 255)), lcdTransform(mat3())
+      )
+      image = lcdFromCoverage(coverage, textLcdLayout())
+    else:
+      image = newImage(imageWidth, imageHeight)
+      image.fillPath(path, parseSomePaint(rgba(255, 255, 255, 255)))
 
     if upload:
       loadGlyphImage(imageId, fontId, figFont.typefaceId, image)
