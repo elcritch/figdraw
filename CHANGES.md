@@ -10,8 +10,8 @@
   `TextHinting.Full` fits both axes and places fitted glyphs at whole
   device pixels. `TextHinting.None` disables hinting. Text advances and
   existing layouts retain their geometry.
-- The `textBackendHarfnim` feature currently uses the
-  `feat/full-glyph-hinting` branches of HarfNim and HarfBuzzy.
+- The `textBackendHarfnim` feature requires HarfNim 0.3.5 or later and
+  Harfbuzzy 0.8.3 or later.
 
 ## 0.53.2
 

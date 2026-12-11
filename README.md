@@ -1266,8 +1266,8 @@ Harfbuzzy 0.8.1 or later supplies the HarfNim bidi adapter.
 
 The experimental `textBackendHarfnim` Atlas feature selects HarfNim shaping,
 bidi analysis, and glyph outline rasterization. It needs neither the HarfBuzz
-nor the FriBidi system library. The feature currently uses the
-`feat/full-glyph-hinting` branches of HarfNim and HarfBuzzy.
+nor the FriBidi system library. It requires HarfNim 0.3.5 or later and
+Harfbuzzy 0.8.3 or later.
 
 ```sh
 atlas install --feature:figdraw.textBackendHarfnim
