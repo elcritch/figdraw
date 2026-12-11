@@ -2172,7 +2172,7 @@ suite "fontutils":
         colored = true
     check colored
 
-  test "glyph hash separates lcd subpixel orders":
+  test "lcd subpixel order stays consistent across glyph key, raster and upload":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")
     let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
     let uiFont = FigFont(typefaceId: typefaceId, size: 16.0'f32)
@@ -2187,9 +2187,20 @@ suite "fontutils":
     setTextLcdLayout(TextLcdLayout.Rgb)
     let rgbHash = glyph.hash(lcdFiltering = true)
     let grayHash = glyph.hash(lcdFiltering = false)
+    let rgb = glyph.generateGlyph(lcdFiltering = true, force = true, upload = false)
     setTextLcdLayout(TextLcdLayout.Bgr)
     check glyph.hash(lcdFiltering = true) != rgbHash
     check glyph.hash(lcdFiltering = false) == grayHash
+    check glyph.glyphImageHash(true, TextLcdLayout.Rgb) == rgbHash
+    let messages = newImageMessageSubscription()
+    var msg: ImageMsg
+    while messages.tryRecvImageMsg(msg):
+      discard
+    discard glyph.generateGlyphWithLcdLayout(true, TextLcdLayout.Rgb, force = true)
+    require messages.tryRecvImageMsg(msg)
+    require msg.kind == ImkPutGlyphPixie
+    check msg.id == rgbHash.ImageId
+    check msg.pimg.data == rgb.data
 
   test "typeset preserves gradient span fills":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")

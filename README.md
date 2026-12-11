@@ -1568,10 +1568,10 @@ OpenGL needs the desktop GLSL 3.30 profile; Vulkan needs the device's
 and text renders in grayscale. `setTextLcdLayout(TextLcdLayout.Bgr)` selects
 panels whose subpixels run blue, green, red.
 
-LCD text assumes an opaque backdrop: glyphs inside opacity groups and masks use
-their mean coverage instead. It suits low-resolution displays; on
-high-density displays grayscale text is usually as sharp, without color
-fringes.
+LCD text requires an opaque backdrop. Transparent frames and opacity groups
+blend glyphs with their mean coverage. Mask passes also use scalar coverage.
+LCD text suits low-resolution displays. On high-density displays grayscale
+text is usually as sharp without color fringes.
 
 With the `textBackendHarfnim` feature, glyph images are also hinted for their
 pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs

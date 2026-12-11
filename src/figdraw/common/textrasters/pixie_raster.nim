@@ -107,6 +107,7 @@ proc renderPixieGlyph*(
     subpixelVariant = 0,
     subpixelSteps = 10,
     upload = true,
+    lcdLayout = textLcdLayout(),
 ): Image {.discardable.} =
   ## Renders one glyph through Pixie's rune-based raster path.
   let font = getPixieFont(fontId)
@@ -144,7 +145,7 @@ proc renderPixieGlyph*(
       var coverage =
         newImage(lcdCoverageWidth(ceil(bounds.w).int), max(bounds.h.int, 1))
       coverage.fillText(arrangement, lcdTransform(mat3()))
-      image = lcdFromCoverage(coverage, textLcdLayout())
+      image = lcdFromCoverage(coverage, lcdLayout)
     else:
       image = newImage(bounds.w.int, bounds.h.int)
       image.fillText(arrangement)

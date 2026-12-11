@@ -87,6 +87,7 @@ type OpenGlContext* = ref object of figbackend.BackendContext
   opacityGroups: seq[OpacityGroup]
   opacityDepth: int
   frameBegun, maskBegun: bool
+  frameHasOpaqueBackdrop: bool
   batchHasRectMask: bool
   batchHasLcdText: bool
   lcdBlendSupported: bool ## Desktop GLSL shaders with dual-source outputs are loaded.
@@ -854,7 +855,9 @@ proc flush(ctx: OpenGlContext, maskTextureRead: int = -1) =
       "subpixelPositioningEnabled", ctx.textSubpixelPositioningEnabled
     )
 
-  let lcdBlend = ctx.batchHasLcdText and not ctx.maskBegun
+  # Transparent targets use mean coverage so the result can be composited.
+  let lcdBlend =
+    ctx.frameHasOpaqueBackdrop and ctx.batchHasLcdText and not ctx.maskBegun
   if ctx.activeShader.hasUniform("lcdBlendEnabled"):
     ctx.activeShader.setUniform("lcdBlendEnabled", lcdBlend)
 
@@ -1574,8 +1577,7 @@ method drawGlyphImage*(
     return
   ctx.drawUvRect(pos, to, uvAt, uvTo, colors, sdfModeAtlasLcd)
   if ctx.opacityDepth == 0:
-    # An opacity group's offscreen target starts transparent, so its glyphs
-    # use the mean coverage; per-channel coverage needs the final backdrop.
+    # Opacity groups start transparent and require scalar coverage.
     ctx.batchHasLcdText = true
 
 method drawImageAdj*(
@@ -2440,6 +2442,8 @@ method beginFrame*(
           )
         else:
           color(0, 0, 0, 0)
+  # An uncleared OpenGL backbuffer may contain transparent pixels.
+  ctx.frameHasOpaqueBackdrop = clearTarget and clearColor.a >= 1.0'f32
   glBindFramebuffer(GL_FRAMEBUFFER, ctx.renderFramebuffer)
   glDisable(GL_SCISSOR_TEST)
   glDisable(GL_DEPTH_TEST)

@@ -171,6 +171,7 @@ type
     rectMaskStack: seq[RectMask]
     batchHasRectMask: bool
     batchHasLcdText: bool
+    frameHasOpaqueBackdrop: bool
     dualSrcBlendSupported: bool
       ## The device has the dualSrcBlend feature, enabled for LCD text.
     indices: seq[uint16]
@@ -2404,11 +2405,11 @@ proc flush(ctx: VulkanContext) =
   ctx.descriptorSet = ctx.allocateFrameDescriptorSet(ctx.descriptorSetLayout)
   ctx.updateDescriptorSet(vsUpload, fsUpload)
 
-  let pipeline =
-    if ctx.batchHasLcdText and not ctx.maskBegun and ctx.lcdPipeline != vkNullPipeline:
-      ctx.lcdPipeline
-    else:
-      ctx.pipeline
+  # Transparent targets use mean coverage so the result can be composited.
+  let lcdBlend =
+    ctx.frameHasOpaqueBackdrop and ctx.batchHasLcdText and not ctx.maskBegun and
+    ctx.lcdPipeline != vkNullPipeline
+  let pipeline = if lcdBlend: ctx.lcdPipeline else: ctx.pipeline
   ctx.vk.vkCmdBindPipeline(ctx.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
 
   let vbs = [vertexUpload.buffer.handle]
@@ -3326,8 +3327,7 @@ method drawGlyphImage*(
     return
   ctx.drawUvRect(pos, to, uvAt, uvTo, colors, sdfModeAtlasLcd)
   if not ctx.maskBegun and ctx.opacityGroups.len == 0:
-    # An opacity group's offscreen target starts transparent, so its glyphs
-    # use the mean coverage; per-channel coverage needs the final backdrop.
+    # Opacity groups start transparent and require scalar coverage.
     ctx.batchHasLcdText = true
 
 method drawImageAdj*(
@@ -4140,6 +4140,7 @@ proc beginFrame*(
     else:
       rgba(0, 0, 0, 255).color
 
+  ctx.frameHasOpaqueBackdrop = ctx.frameClearColor.a >= 1.0'f32
   ctx.ensureGpuRuntime()
 
   when HasVulkanDmabuf:

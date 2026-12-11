@@ -11,6 +11,7 @@ import ./fignodes
 import ./renderfragments
 import ./common/fontglyphs
 import ./common/typefaces
+from ./common/textbackends/state import textLcdLayout
 export figbackend
 
 when defined(useFigDrawTextures):
@@ -540,6 +541,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
   ## Render characters (glyphs)
   let
     lcdFiltering = ctx.textLcdFilteringEnabled() and ctx.supportsLcdText()
+    lcdLayout = textLcdLayout()
     subpixelPositioning = ctx.textSubpixelPositioningEnabled()
     glyphVariantSubpixelPositioning =
       subpixelPositioning and ctx.textSubpixelGlyphVariantsEnabled()
@@ -598,16 +600,12 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         snap.roundGlyph(glyphPos)
       glyphPos.x -= lcdImagePadding(lcdFiltering)
 
-      let glyphId =
-        glyph.hash(lcdFiltering = lcdFiltering, subpixelVariant = subpixelVariant)
+      let glyphId = glyph.glyphImageHash(lcdFiltering, lcdLayout, subpixelVariant)
 
       ctx.setTextSubpixelShift(subpixelShift)
       if glyphId notin ctx.entries:
-        let img = glyph.generateGlyph(
-          lcdFiltering = lcdFiltering,
-          subpixelVariant = subpixelVariant,
-          force = true,
-          upload = false,
+        let img = glyph.generateGlyphWithLcdLayout(
+          lcdFiltering, lcdLayout, subpixelVariant, force = true, upload = false
         )
         if img != nil:
           ctx.putImage(glyphId, img)

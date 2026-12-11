@@ -24,13 +24,20 @@ proc renderAndScreenshotOnce*(
     windowH = 600,
     atlasSize = 2048,
     title = "figdraw test: siwin screenshot",
+    clearColor: Color = color(1, 1, 1, 1),
+    transparent = false,
+    onRendered: proc(ctx: glrenderer.BackendContext) {.closure.} = nil,
 ): Image =
   when UseMetalBackend:
     try:
       let renderer = glrenderer.newFigRenderer(atlasSize = atlasSize)
 
       var renders = makeRenders(windowW.float32, windowH.float32)
-      renderer.renderFrame(renders, vec2(windowW.float32, windowH.float32))
+      renderer.renderFrame(
+        renders, vec2(windowW.float32, windowH.float32), clearColor = clearColor
+      )
+      if onRendered != nil:
+        onRendered(renderer.ctx)
 
       result = glrenderer.takeScreenshot(renderer)
       result.writeFile(outputPath)
@@ -48,6 +55,7 @@ proc renderAndScreenshotOnce*(
       size = ivec2(windowW.int32, windowH.int32),
       fullscreen = false,
       title = title,
+      transparent = transparent,
     )
     try:
       renderer.setupBackend(window)
@@ -57,7 +65,9 @@ proc renderAndScreenshotOnce*(
       let sz = window.logicalSize()
       var renders = makeRenders(sz.x, sz.y)
       renderer.beginFrame()
-      renderer.renderFrame(renders, sz)
+      renderer.renderFrame(renders, sz, clearColor = clearColor)
+      if onRendered != nil:
+        onRendered(renderer.ctx)
       if renderer.backendKind() == rbOpenGL:
         result = glrenderer.takeOneFrameScreenshot(renderer)
         renderer.endFrame()
@@ -81,14 +91,19 @@ proc renderAndScreenshotOnce*(
         window.close()
   else:
     let window = newSiwinWindow(
-      size = ivec2(windowW.int32, windowH.int32), fullscreen = false, title = title
+      size = ivec2(windowW.int32, windowH.int32),
+      fullscreen = false,
+      title = title,
+      transparent = transparent,
     )
     try:
       window.firstStep()
       let sz = window.logicalSize()
       var renders = makeRenders(sz.x, sz.y)
       let renderer = glrenderer.newFigRenderer(atlasSize = atlasSize)
-      renderer.renderFrame(renders, sz)
+      renderer.renderFrame(renders, sz, clearColor = clearColor)
+      if onRendered != nil:
+        onRendered(renderer.ctx)
       glFinish()
       result = glrenderer.takeOneFrameScreenshot(renderer)
       presentNow(window)

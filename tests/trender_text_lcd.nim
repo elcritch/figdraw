@@ -45,20 +45,28 @@ proc textRenders(fg, bg: ColorRGBA): proc(w, h: float32): Renders {.closure.} =
     result = Renders(layers: initOrderedTable[ZLevel, RenderList]())
     result.layers[0.ZLevel] = list
 
-proc renderText(name: string, lcd: bool, fg, bg: ColorRGBA): Image =
+proc renderText(
+    name: string, lcd: bool, fg, bg: ColorRGBA, transparent = false
+): tuple[image: Image, lcdSupported: bool] =
   if lcd:
     putEnv("FIGDRAW_TEXT_LCD_FILTERING", "1")
   else:
     putEnv("FIGDRAW_TEXT_LCD_FILTERING", "0")
   defer:
     delEnv("FIGDRAW_TEXT_LCD_FILTERING")
-  renderAndScreenshotOnce(
+  var lcdSupported = false
+  let image = renderAndScreenshotOnce(
     makeRenders = textRenders(fg, bg),
     outputPath = ensureTestOutputDir() / name,
     windowW = 300,
     windowH = 64,
     title = "figdraw test: lcd text",
+    clearColor = bg.color,
+    transparent = transparent,
+    onRendered = proc(ctx: BackendContext) =
+      lcdSupported = ctx.supportsLcdText(),
   )
+  (image, lcdSupported)
 
 type RegionStats = object
   colorFringe: int ## Pixels whose red and blue differ by more than 48.
@@ -95,13 +103,6 @@ proc stats(img: Image, fg, bg: ColorRGBA): RegionStats =
         abs(px.r.int - bg.r.int) + abs(px.g.int - bg.g.int) + abs(px.b.int - bg.b.int)
       result.maxChannel = max(result.maxChannel, max(px.r.int, max(px.g.int, px.b.int)))
 
-proc lcdTextSupported(): bool =
-  ## Only the OpenGL (desktop GLSL) and Vulkan backends blend LCD text.
-  when UseMetalBackend:
-    false
-  else:
-    PreferredBackendKind != rbSoftware
-
 suite "lcd subpixel text":
   setup:
     setFigUiScale(1.0'f32)
@@ -110,17 +111,17 @@ suite "lcd subpixel text":
     ("dark on light", rgba(20, 20, 20, 255), rgba(255, 255, 255, 255)),
     ("light on dark", rgba(240, 240, 240, 255), rgba(16, 16, 16, 255)),
   ]:
-    test "lcd text has subpixel color fringes, grayscale text has none: " & label:
+    test "lcd text uses color fringes when supported: " & label:
       block render:
-        if not lcdTextSupported():
-          skip()
-          break render
         let suffix = if fg.r < 128: "dark" else: "light"
         var gray, lcd: Image
+        var supported: bool
         try:
-          gray = renderText("text_lcd_off_" & suffix & ".png", false, fg, bg)
-          lcd = renderText("text_lcd_on_" & suffix & ".png", true, fg, bg)
+          gray = renderText("text_lcd_off_" & suffix & ".png", false, fg, bg).image
+          (lcd, supported) = renderText("text_lcd_on_" & suffix & ".png", true, fg, bg)
         except ValueError:
+          if getEnv("FIGDRAW_REQUIRE_GRAPHICS") == "1":
+            raise
           skip()
           break render
         let
@@ -129,6 +130,10 @@ suite "lcd subpixel text":
         checkpoint "gray=" & $grayStats & " lcd=" & $lcdStats
         check grayStats.ink > 0
         check grayStats.maxChannelSpread <= 4
+        if not supported:
+          check lcdStats.ink > 0
+          check lcdStats.maxChannelSpread <= 4
+          break render
         check lcdStats.colorFringe > 40
         # Per-channel blending keeps about the same amount of ink.
         check lcdStats.ink.float > grayStats.ink.float * 0.75
@@ -143,3 +148,37 @@ suite "lcd subpixel text":
         if fg.r > 128:
           # Solid stems reach full brightness: coverage is not squared.
           check lcdStats.maxChannel >= 230
+
+  test "lcd text on a transparent frame is grayscale and premultiplied":
+    block render:
+      var shot: Image
+      try:
+        shot = renderText(
+          "text_lcd_transparent.png",
+          true,
+          rgba(255, 255, 255, 255),
+          rgba(0, 0, 0, 0),
+          transparent = true,
+        ).image
+      except ValueError:
+        if getEnv("FIGDRAW_REQUIRE_GRAPHICS") == "1":
+          raise
+        skip()
+        break render
+      var
+        hasInk = false
+        hasTransparentBackground = false
+        maxChannelSpread = 0
+        maxAboveAlpha = 0
+      for pixel in shot.data:
+        let
+          brightest = max(pixel.r, max(pixel.g, pixel.b)).int
+          darkest = min(pixel.r, min(pixel.g, pixel.b)).int
+        hasInk = hasInk or brightest > 0
+        hasTransparentBackground = hasTransparentBackground or pixel.a == 0
+        maxChannelSpread = max(maxChannelSpread, brightest - darkest)
+        maxAboveAlpha = max(maxAboveAlpha, brightest - pixel.a.int)
+      check hasInk
+      check hasTransparentBackground
+      check maxChannelSpread <= 1
+      check maxAboveAlpha <= 1
