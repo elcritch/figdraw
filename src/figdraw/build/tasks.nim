@@ -114,7 +114,7 @@ when defined(feature.figdraw.sharedlib):
       @[
         "-framework", "AppKit", "-framework", "CoreFoundation", "-framework",
         "CoreGraphics", "-framework", "Foundation", "-framework", "Metal", "-framework",
-        "QuartzCore", "-framework", "Security", "-lobjc", "-lc++",
+        "OpenGL", "-framework", "QuartzCore", "-framework", "Security", "-lobjc", "-lc++",
       ]
   elif defined(linux):
     nativeBuild.linkerArgs = pkgConfigFlags(
