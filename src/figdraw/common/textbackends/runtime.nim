@@ -7,6 +7,8 @@ import pkg/pixie/fonts
 import ./pixie as pixieBackend
 import ./harfbuzzy as harfbuzzyBackend
 
+export harfbuzzyBackend.clearThreadTextCaches
+
 proc typeset*(
     box: Rect,
     spans: openArray[(FontStyle, string)],

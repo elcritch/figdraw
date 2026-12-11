@@ -25,9 +25,15 @@ proc setDisableActions(
 ) {.objc: "setDisableActions:".}
 
 proc setOpaque(layer: CAMetalLayer, opaque: bool) {.objc: "setOpaque:".}
+proc presentsWithTransaction(
+  layer: CAMetalLayer
+): bool {.objc: "presentsWithTransaction".}
+
 proc setPresentsWithTransaction(
   layer: CAMetalLayer, enabled: bool
 ) {.objc: "setPresentsWithTransaction:".}
+
+proc present(drawable: MTLDrawable) {.objc: "present".}
 
 proc setBackgroundColor(
   layer: CAMetalLayer, color: pointer
@@ -128,3 +134,14 @@ proc updateMetalLayer*(
 
 proc setOpaque*(handle: SiwinMetalLayerHandle, opaque: bool) =
   handle.layer.setOpaque(opaque)
+
+proc presentWithTransaction*(handle: SiwinMetalLayerHandle, drawable: MTLDrawable) =
+  ## Presents a rendered drawable in the calling thread's current Core
+  ## Animation transaction. Called on the main thread while AppKit resizes the
+  ## window, the frame reaches the screen together with the new window size.
+  if handle.layer.isNil or drawable.isNil:
+    return
+  let presentsWithTransaction = handle.layer.presentsWithTransaction()
+  handle.layer.setPresentsWithTransaction(true)
+  drawable.present()
+  handle.layer.setPresentsWithTransaction(presentsWithTransaction)

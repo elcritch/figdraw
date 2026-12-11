@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.53.5
+
+- X11 resize frames can wait for Vulkan presentation before their window manager
+  is notified. Drivers without presentation waits use the rendering fence.
+- On macOS, a Metal frame's presentation can be deferred to the thread that
+  owns the window. After `deferNextPresent`, the next frame keeps its drawable
+  until the GPU has finished it. `takeDeferredPresent` returns it, and
+  `presentWithTransaction` presents it in that thread's Core Animation
+  transaction. A resize handler can then show the new window size and the
+  frame rendered for it together, even when that frame was rendered on
+  another thread.
+- Require Harfbuzzy 0.8.4 or later. The `textBackendHarfnim` feature also
+  requires HarfNim 0.3.6 or later. Rendering workers can clean up their
+  thread-local text and hinting caches.
+
 ## 0.53.4
 
 - LCD filtering now renders real subpixel text in place of the earlier

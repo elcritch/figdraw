@@ -1,4 +1,4 @@
-version = "0.53.4"
+version = "0.53.5"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -10,7 +10,7 @@ requires "sigils >= 0.31.0"
 requires "threading >= 0.2.1"
 requires "gh:elcritch/thetos >= 0.15.0"
 requires "pixie >= 5.0.1"
-requires "gh:elcritch/harfbuzzy >= 0.8.1 [runtime]"
+requires "gh:elcritch/harfbuzzy >= 0.8.4 [runtime]"
 requires "chroma >= 0.2.7"
 requires "bumpy"
 requires "stack_strings"
@@ -37,8 +37,8 @@ feature "textBackendHarfbuzzy":
 feature "textBackendHarfnimBidi":
   discard
 feature "textBackendHarfnim":
-  requires "gh:elcritch/harfbuzzy >= 0.8.3"
-  requires "gh:nimbase/harfnim >= 0.3.5"
+  requires "gh:elcritch/harfbuzzy >= 0.8.4"
+  requires "gh:nimbase/harfnim >= 0.3.6"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":
@@ -54,8 +54,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Includes libdecor popup parenting from siwin PR #67 (GNOME/Mutter).
-  requires "siwin#1500e22e1a57821c956b5d863f68ccffb66fc32f"
+  # Follow Siwin #68 until the synchronous resize changes are released.
+  requires "gh:elcritch/siwin#cocoa-synchronous-resize-render"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
