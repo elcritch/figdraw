@@ -1262,12 +1262,12 @@ atlas install --feature:figdraw.textBackendHarfnimBidi --feature:harfbuzzy.harfn
 
 Mixed-direction paragraphs use the regular FigDraw layout API. The only system
 library required for this text shaping configuration is HarfBuzz.
-Harfbuzzy 0.8.1 or later supplies the HarfNim bidi adapter.
+Harfbuzzy supplies the HarfNim bidi adapter.
 
 The experimental `textBackendHarfnim` Atlas feature selects HarfNim shaping,
 bidi analysis, and glyph outline rasterization. It needs neither the HarfBuzz
-nor the FriBidi system library. It requires HarfNim 0.3.5 or later and
-Harfbuzzy 0.8.3 or later.
+nor the FriBidi system library. It requires HarfNim 0.3.6 or later and
+Harfbuzzy 0.8.4 or later.
 
 ```sh
 atlas install --feature:figdraw.textBackendHarfnim

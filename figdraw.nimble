@@ -10,7 +10,7 @@ requires "sigils >= 0.31.0"
 requires "threading >= 0.2.1"
 requires "gh:elcritch/thetos >= 0.15.0"
 requires "pixie >= 5.0.1"
-requires "gh:elcritch/harfbuzzy >= 0.8.1 [runtime]"
+requires "gh:elcritch/harfbuzzy >= 0.8.4 [runtime]"
 requires "chroma >= 0.2.7"
 requires "bumpy"
 requires "stack_strings"
@@ -37,7 +37,7 @@ feature "textBackendHarfbuzzy":
 feature "textBackendHarfnimBidi":
   discard
 feature "textBackendHarfnim":
-  requires "gh:elcritch/harfbuzzy >= 0.8.3"
+  requires "gh:elcritch/harfbuzzy >= 0.8.4"
   requires "gh:nimbase/harfnim >= 0.3.6"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
