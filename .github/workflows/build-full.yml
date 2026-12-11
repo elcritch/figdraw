@@ -390,6 +390,12 @@ jobs:
           ${{ runner.temp }}/weston.log
         if-no-files-found: ignore
 
+    - name: Test HarfNim glyph hinting
+      if: runner.os == 'Linux' && matrix.display == 'x11' && matrix.renderer == 'opengl'
+      run: |
+        atlas install --features:siwin,textBackendHarfnim
+        nim r -d:figdrawTextBackend=harfnim tests/tfontutils.nim
+
   native-dynlib:
     name: native-dynlib-${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
