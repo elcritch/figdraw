@@ -460,6 +460,7 @@ proc cachedGlyphExtents(
 when figdrawTextBackend == "harfnim":
   const maxCachedHintedGlyphs = 1024
   var hintedImageOrigins {.threadvar.}: Table[(FontId, hb.Codepoint), Option[Vec2]]
+  var lightHintedGlyphs {.threadvar.}: Table[(FontId, hb.Codepoint), bool]
 
   proc cachedFullHintedOrigin(
       fontInfo: HarfbuzzFontInfo, glyphId: hb.Codepoint
@@ -475,12 +476,23 @@ when figdrawTextBackend == "harfnim":
       hintedImageOrigins.clear()
     hintedImageOrigins[key] = result
 
+  proc cachedLightHinted(fontInfo: HarfbuzzFontInfo, glyphId: hb.Codepoint): bool =
+    let key = (fontInfo.fontId, glyphId)
+    lightHintedGlyphs.withValue(key, cached):
+      return cached[]
+    result = hasLightHintedOutline(
+      fontInfo.typeface.font, glyphId, fontInfo.glyphFont.size.getScaledFont()
+    )
+    if lightHintedGlyphs.len >= maxCachedHintedGlyphs:
+      lightHintedGlyphs.clear()
+    lightHintedGlyphs[key] = result
+
 proc rasterPlacementForGlyph(
     fontInfo: HarfbuzzFontInfo,
     glyphId: hb.Codepoint,
     scale: float32,
     hinting: TextHinting,
-): tuple[imageOffset: Vec2, hinting: TextHinting] =
+): tuple[imageOffset: Vec2, hinting: TextHinting, lightHinted: bool] =
   result.hinting = hinting
   when figdrawTextBackend == "harfnim":
     if hinting == TextHinting.Full:
@@ -490,6 +502,8 @@ proc rasterPlacementForGlyph(
         result.imageOffset.y += fontInfo.glyphFont.descentAdj
         return
       result.hinting = TextHinting.None
+    elif hinting == TextHinting.Light:
+      result.lightHinted = fontInfo.cachedLightHinted(glyphId)
 
   let
     font = fontInfo.glyphFont
@@ -680,6 +694,7 @@ proc resolvePlacedGlyph*(
   imageOffset: Vec2,
   skipsRaster: bool,
   hinting: TextHinting,
+  lightHinted: bool,
 ] =
   ## Resolves a source rune for explicit placement without applying text layout.
   let
@@ -712,7 +727,7 @@ proc resolvePlacedGlyph*(
     let scale = selected.typeface.pxScale(resolvedFont)
     result.advance = selected.typeface.font.horizontalAdvance(glyphId).float32 * scale
     if not result.skipsRaster:
-      (result.imageOffset, result.hinting) =
+      (result.imageOffset, result.hinting, result.lightHinted) =
         rasterPlacementForGlyph(selected, glyphId, scale, hinting)
 
 proc harfbuzzHyphenResolver(hinting: TextHinting): HyphenResolver =
@@ -731,6 +746,7 @@ proc harfbuzzHyphenResolver(hinting: TextHinting): HyphenResolver =
           advance: placed.advance,
           imageOffset: placed.imageOffset,
           hinting: placed.hinting,
+          lightHinted: placed.lightHinted,
         )
     except CatchableError:
       discard # No visible hyphen: soft hyphens become plain breaks.
@@ -859,7 +875,7 @@ proc appendShapedGroup(
             rect(drawPos.x, drawPos.y, selectionWidth, fontInfo.glyphFont.lineHeight)
           placement =
             if isWhitespace and hinting == TextHinting.Full:
-              (imageOffset: vec2(0, 0), hinting: TextHinting.None)
+              (imageOffset: vec2(0, 0), hinting: TextHinting.None, lightHinted: false)
             else:
               fontInfo.rasterPlacementForGlyph(glyph.codepoint, scale, hinting)
 
@@ -873,6 +889,7 @@ proc appendShapedGroup(
           rune: rune,
           isWhitespace: isWhitespace,
           hinting: placement.hinting,
+          lightHinted: placement.lightHinted,
           pos: pos,
           advance: advance,
           offset: offset,

@@ -281,6 +281,7 @@ proc placeGlyphs*(
           imageOffset: vec2(0, 0),
           skipsRaster: rune.isWhiteSpace,
           hinting: TextHinting.Light,
+          lightHinted: false,
         )
     let baselineOffset = resolved.glyphFont.descentAdj
     var baselinePos = pos
@@ -314,6 +315,7 @@ proc placeGlyphs*(
       rune: rune,
       isWhitespace: resolved.skipsRaster,
       hinting: resolved.hinting,
+      lightHinted: resolved.lightHinted,
       pos: baselinePos,
       advance: vec2(resolved.advance, 0),
       offset: vec2(0, 0),

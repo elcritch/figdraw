@@ -43,6 +43,7 @@ type GlyphPosition* = ref object ## Represents a glyph position after typesettin
   rune*: Rune
   isWhitespace*: bool
   hinting*: TextHinting = TextHinting.Light ## Hinting retained from the layout.
+  lightHinted*: bool
   pos*: Vec2 # Where to draw the image character.
   imageOffset*: Vec2
   rect*: Rect
@@ -265,6 +266,7 @@ iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
           rune: arranged.rune,
           isWhitespace: arranged.isWhitespace,
           hinting: arranged.hinting,
+          lightHinted: arranged.lightHinted,
           pos: arranged.pos,
           imageOffset: arranged.imageOffset,
           rect: arranged.rect,
