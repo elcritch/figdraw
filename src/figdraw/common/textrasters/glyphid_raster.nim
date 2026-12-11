@@ -12,6 +12,7 @@ import ../textbackends/state
 import ./pixie_raster
 
 when figdrawTextBackend == "harfnim":
+  import std/options
   import pkg/harfbuzzy/harfnim_backend as hb
 else:
   import pkg/harfbuzzy as hb
@@ -72,6 +73,47 @@ proc drawGlyphPath(font: hb.Font, glyphId: FontGlyphId): Path =
   ## Unhinted outline in font units.
   font.glyphOutline(uint32(glyphId)).toPath()
 
+when figdrawTextBackend == "harfnim":
+  proc gridFittedOutline(
+      font: hb.Font, glyph: hb.Codepoint, ppem: float32, hinting: hb.GlyphHinting
+  ): seq[hb.OutlineCommand] =
+    var outcome: hb.HintOutcome
+    result = font.hintedGlyphOutline(glyph, ppem, outcome, hinting)
+    if outcome notin {hb.HintOutcome.hoInterpreter, hb.HintOutcome.hoAutohint}:
+      result.setLen(0)
+
+  proc fullHintedImageOrigin*(
+      font: hb.Font, glyph: hb.Codepoint, ppem: float32
+  ): Option[Vec2] =
+    ## Top left of a fully hinted bitmap, in device pixels relative to
+    ## the glyph baseline. Including curve control points bounds the
+    ## entire outline before it is flattened for rasterization.
+    let commands = gridFittedOutline(font, glyph, ppem, hb.GlyphHinting.full)
+    if commands.len == 0:
+      return
+
+    var
+      left = Inf.float32
+      top = Inf.float32
+    template includePoint(point: hb.OutlinePoint) =
+      left = min(left, point.x)
+      top = min(top, -point.y)
+
+    for command in commands:
+      case command.kind
+      of hb.OutlineCommandKind.moveTo, hb.OutlineCommandKind.lineTo:
+        includePoint(command.to)
+      of hb.OutlineCommandKind.quadraticTo:
+        includePoint(command.to)
+        includePoint(command.control1)
+      of hb.OutlineCommandKind.cubicTo:
+        includePoint(command.to)
+        includePoint(command.control1)
+        includePoint(command.control2)
+      of hb.OutlineCommandKind.closePath:
+        discard
+    some(vec2(floor(left), floor(top)))
+
 proc imageBoundsFor(path: Path, fallbackSize: Vec2): Rect =
   var bounds = path.computeBounds().snapToPixels()
   if bounds.w <= 0 or bounds.h <= 0:
@@ -107,10 +149,12 @@ proc renderGlyphIdGlyph*(
     path: Path
     hinted = false
   when figdrawTextBackend == "harfnim":
-    if hinting == TextHinting.Light:
-      var outcome: hb.HintOutcome
-      let commands = handles.font.hintedGlyphOutline(uint32(glyphId), ppem, outcome)
-      if outcome in {hb.HintOutcome.hoInterpreter, hb.HintOutcome.hoAutohint}:
+    if hinting != TextHinting.None:
+      let glyphHinting =
+        if hinting == TextHinting.Full: hb.GlyphHinting.full else: hb.GlyphHinting.light
+      let commands =
+        gridFittedOutline(handles.font, uint32(glyphId), ppem, glyphHinting)
+      if commands.len > 0:
         path = commands.toPath()
         hinted = true
   if not hinted:
@@ -130,6 +174,11 @@ proc renderGlyphIdGlyph*(
       else:
         0.0'f32
     imageOffsetPx = imageOffset.scaled()
+    originX =
+      if hinted and hinting == TextHinting.Full:
+        round(-imageOffsetPx.x)
+      else:
+        subpixelOffset - imageOffsetPx.x
     baselineY =
       if hinted:
         # The image origin lands on a whole device pixel, so a whole-pixel
@@ -137,9 +186,7 @@ proc renderGlyphIdGlyph*(
         round(descent.scaled() - imageOffsetPx.y)
       else:
         descent.scaled() - imageOffsetPx.y
-    transform =
-      translate(vec2(subpixelOffset - imageOffsetPx.x, baselineY)) *
-      scale(vec2(pathScale, -pathScale))
+    transform = translate(vec2(originX, baselineY)) * scale(vec2(pathScale, -pathScale))
 
   path.transform(transform)
 

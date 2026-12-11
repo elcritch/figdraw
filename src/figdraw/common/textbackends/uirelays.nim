@@ -288,6 +288,7 @@ proc resolvePlacedGlyph*(
   advance: float32,
   imageOffset: Vec2,
   skipsRaster: bool,
+  hinting: TextHinting,
 ] =
   ## Resolves a rune for explicit placement without laying out text.
   let
@@ -296,5 +297,6 @@ proc resolvePlacedGlyph*(
   result.glyphFont = span.glyph
   result.glyphId = syntheticFontGlyphId(span.glyph.fontId, rune)
   result.skipsRaster = rune.breaksWord
+  result.hinting = TextHinting.Light
   if not rune.isLayoutControl:
     result.advance = span.relay.relayTextWidth($rune).float32 / scale

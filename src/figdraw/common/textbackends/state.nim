@@ -25,6 +25,9 @@ type
       ## Fit glyphs to the pixel grid vertically, with the font's TrueType
       ## bytecode when it has some and HarfNim's automatic hinter otherwise.
       ## Advances and horizontal positions stay unhinted.
+    Full
+      ## Fit both axes and place fitted glyphs at whole device pixels.
+      ## Advances and layout geometry still come from shaping.
 
 when defined(feature.figdraw.textBackendHarfnimBidi) and
     not (defined(feature.harfbuzzy.harfnimBidi) or defined(features.harfbuzzy.harfnimBidi)):

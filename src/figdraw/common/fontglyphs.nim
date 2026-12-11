@@ -52,6 +52,13 @@ type GlyphPosition* = ref object ## Represents a glyph position after typesettin
 
 const glyphVariantSubpixelSteps* = 10
 
+proc hasFullHinting*(glyph: GlyphPosition): bool {.inline.} =
+  when figdrawTextBackend == "harfnim":
+    glyph.hinting == TextHinting.Full and
+      effectiveGlyphRaster(glyph.rasterBackend) == GlyphRasterBackend.Harfnim
+  else:
+    false
+
 proc clampGlyphVariantSubpixelStep*(subpixelVariant: int): int {.inline.} =
   if subpixelVariant <= 0:
     return 0
@@ -61,12 +68,18 @@ proc toGlyphVariantSubpixelStep*(fractionalX: float32): int {.inline.} =
   let clamped = max(0.0'f32, min(fractionalX, 0.999'f32))
   clampGlyphVariantSubpixelStep((clamped * glyphVariantSubpixelSteps.float32).int)
 
+proc glyphSubpixelVariant(glyph: GlyphPosition, variant: int): int {.inline.} =
+  if glyph.hasFullHinting():
+    0
+  else:
+    clampGlyphVariantSubpixelStep(variant)
+
 proc hash*(
     glyph: GlyphPosition, lcdFiltering = false, subpixelVariant = 0
 ): Hash {.inline.} =
   #result = hash((2344, glyph.fontId, glyph.rune, app.uiScale))
   let
-    variant = clampGlyphVariantSubpixelStep(subpixelVariant)
+    variant = glyph.glyphSubpixelVariant(subpixelVariant)
     raster = effectiveGlyphRaster(glyph.rasterBackend)
   result = hash((2344, glyph.fontId, glyph.glyphId, raster, lcdFiltering, variant))
   if raster == GlyphRasterBackend.Harfnim:
@@ -84,7 +97,7 @@ proc generateGlyph*(
     return nil
 
   let
-    variant = clampGlyphVariantSubpixelStep(subpixelVariant)
+    variant = glyph.glyphSubpixelVariant(subpixelVariant)
     hashFill = glyph.hash(lcdFiltering = lcdFiltering, subpixelVariant = variant)
 
   if (not force) and hasImage(hashFill.ImageId):

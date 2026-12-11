@@ -17,6 +17,7 @@ type
     glyphId*: FontGlyphId
     advance*: float32
     imageOffset*: Vec2
+    hinting*: TextHinting = TextHinting.Light
 
   HyphenResolver* = proc(fontId: FontId): HyphenGlyph {.closure.}
     ## Resolves a visible hyphen glyph in the font of the preceding glyph.
@@ -101,6 +102,9 @@ proc withHyphen*(
   result.glyph.advance = vec2(hyphen.advance, 0)
   result.glyph.offset = vec2(0, 0)
   result.glyph.imageOffset = hyphen.imageOffset
+  result.glyph.hinting = hyphen.hinting
+  if hyphen.hinting == TextHinting.Full:
+    result.glyph.imageOffset.y += result.font.descentAdj - hyphen.glyphFont.descentAdj
   result.glyph.pos = vec2(rect.x, base.glyph.pos.y)
   result.glyph.rect = rect
   result.glyph.rect.w = hyphen.advance

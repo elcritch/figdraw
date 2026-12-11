@@ -1,4 +1,4 @@
-import std/[hashes, options, os, tables, tempfiles, unicode, unittest]
+import std/[hashes, math, options, os, tables, tempfiles, unicode, unittest]
 
 from std/strutils import repeat
 
@@ -1936,7 +1936,55 @@ suite "fontutils":
         require lightImage.height == plainImage.height + paddingRows
         let padding = paddingRows * lightImage.width
         check lightImage.data[padding .. ^1] == plainImage.data
+        setTextHinting(TextHinting.Full)
+        let fullGlyph = typesetGlyph(font, rune).visibleGlyph()
+        check fullGlyph.hinting == TextHinting.None
+        check fullGlyph.imageOffset == plainGlyph.imageOffset
+        check fullGlyph.hash(subpixelVariant = 3) == plainGlyph.hash(
+          subpixelVariant = 3
+        )
+        check fullGlyph.hash(subpixelVariant = 3) != fullGlyph.hash()
+        let fullImage = fullGlyph.generateGlyph(force = true, upload = false)
+        require fullImage != nil
+        check fullImage.data == plainImage.data
       check sawPadding
+
+    test "full hinting uses whole-pixel bitmap origins and retains layout advances":
+      let
+        originalHinting = textHinting()
+        originalScale = figUiScale()
+      defer:
+        setTextHinting(originalHinting)
+        setFigUiScale(originalScale)
+
+      setFigUiScale(1.25'f32)
+      let font = ubuntuFontAt(10.0'f32)
+      let position = [(Rune('j'), vec2(3.21'f32, 7.34'f32))]
+      setTextHinting(TextHinting.None)
+      let plain = placeGlyphs(fs(font), position, origin = GlyphBaseline)
+      setTextHinting(TextHinting.Full)
+      let full = placeGlyphs(fs(font), position, origin = GlyphBaseline)
+      check plain.contentHash != full.contentHash
+      check plain.positions[0] == full.positions[0]
+      check plain.arrangedGlyphs[0].advance == full.arrangedGlyphs[0].advance
+      check plain.selectionRects[0] == full.selectionRects[0]
+
+      setTextHinting(TextHinting.Light)
+      let glyph = full.visibleGlyph()
+      check glyph.hinting == TextHinting.Full
+      check glyph.hash() != plain.visibleGlyph().hash()
+      check glyph.hash(subpixelVariant = 3) == glyph.hash()
+      let origin =
+        vec2(glyph.imageOffset.x, glyph.imageOffset.y - glyph.descent).scaled()
+      check origin.x < 0
+      check abs(origin.x - round(origin.x)) < 0.0001'f32
+      check abs(origin.y - round(origin.y)) < 0.0001'f32
+      let image = glyph.generateGlyph(force = true, upload = false)
+      let variant =
+        glyph.generateGlyph(force = true, upload = false, subpixelVariant = 3)
+      require image != nil and variant != nil
+      check image.opaqueBounds().w > 0
+      check variant.data == image.data
 
   test "glyph hash separates lcd filtering variants":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")

@@ -1266,7 +1266,8 @@ Harfbuzzy 0.8.1 or later supplies the HarfNim bidi adapter.
 
 The experimental `textBackendHarfnim` Atlas feature selects HarfNim shaping,
 bidi analysis, and glyph outline rasterization. It needs neither the HarfBuzz
-nor the FriBidi system library. This feature requires HarfNim 0.2.1 or later.
+nor the FriBidi system library. The feature currently uses the
+`feat/full-glyph-hinting` branches of HarfNim and HarfBuzzy.
 
 ```sh
 atlas install --feature:figdraw.textBackendHarfnim
@@ -1558,11 +1559,13 @@ sampling to pre-baked 10-step glyph variants for A/B comparison.
 These are implemented for OpenGL and Vulkan backends. Other backends ignore them for now.
 
 With the `textBackendHarfnim` feature, glyph images are also hinted for their
-pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs to
-the pixel grid vertically, using the font's TrueType bytecode or HarfNim's
-automatic hinter; `setTextHinting(TextHinting.None)` turns it off. The
-setting applies to new layouts on every renderer backend. Existing layouts
-keep their hinting mode and use the glyph images cached for that mode.
+pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs
+vertically. `setTextHinting(TextHinting.Full)` fits both axes and places
+fitted glyphs at whole device pixels. `setTextHinting(TextHinting.None)`
+turns hinting off. A font that declines hinting keeps its unhinted outline
+and placement. Shaped advances and text layout geometry stay the same.
+The setting applies to new layouts on every renderer backend. Existing
+layouts keep their hinting and use the glyph images cached for it.
 
 ## Experimental Native Dynamic Library
 

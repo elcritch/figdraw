@@ -588,7 +588,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         glyphPos = glyphLocalPos(glyph.pos, glyph.descent) + glyph.imageOffset.scaled()
         subpixelShift = 0.0'f32
         subpixelVariant = 0
-      if subpixelPositioning:
+      if subpixelPositioning and not glyph.hasFullHinting():
         let fractionalX = snap.snapGlyph(glyphPos)
         if glyphVariantSubpixelPositioning:
           subpixelVariant = toGlyphVariantSubpixelStep(fractionalX)

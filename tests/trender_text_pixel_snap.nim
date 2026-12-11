@@ -123,6 +123,26 @@ suite "text pixel snapping":
       check alignedEnergy > 0
       check fractionalEnergy.float >= alignedEnergy.float * 0.9
 
+  when figdrawTextBackend == "harfnim":
+    test "fully hinted glyphs snap fractional rows and columns in both subpixel modes":
+      let originalHinting = textHinting()
+      defer:
+        setTextHinting(originalHinting)
+      setTextHinting(TextHinting.Full)
+      for variants in ["0", "1"]:
+        putEnv("FIGDRAW_TEXT_SUBPIXEL_GLYPH_VARIANTS", variants)
+        var aligned, fractional: Image
+        try:
+          aligned =
+            renderAt(vec2(10.0, 20.0), "text_full_aligned_" & variants & ".png", "H")
+          fractional =
+            renderAt(vec2(10.3, 20.3), "text_full_fractional_" & variants & ".png", "H")
+        except ValueError:
+          skip()
+          break
+        check aligned.edgeEnergy(8, 16) > 0
+        check maxDifference(aligned, fractional, 8, 16) <= 1
+
 suite "standard text pixel snapping":
   setup:
     setFigUiScale(1.0'f32)
