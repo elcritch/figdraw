@@ -289,6 +289,7 @@ proc resolvePlacedGlyph*(
   imageOffset: Vec2,
   skipsRaster: bool,
   hinting: TextHinting,
+  lightHinted: bool,
 ] =
   ## Resolves a rune for explicit placement without laying out text.
   let

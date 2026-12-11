@@ -82,6 +82,9 @@ when figdrawTextBackend == "harfnim":
     if outcome notin {hb.HintOutcome.hoInterpreter, hb.HintOutcome.hoAutohint}:
       result.setLen(0)
 
+  proc hasLightHintedOutline*(font: hb.Font, glyph: hb.Codepoint, ppem: float32): bool =
+    gridFittedOutline(font, glyph, ppem, hb.GlyphHinting.light).len > 0
+
   proc fullHintedImageOrigin*(
       font: hb.Font, glyph: hb.Codepoint, ppem: float32
   ): Option[Vec2] =
@@ -113,6 +116,10 @@ when figdrawTextBackend == "harfnim":
       of hb.OutlineCommandKind.closePath:
         discard
     some(vec2(floor(left), floor(top)))
+
+func hintedGlyphBaselineY*(descentPx, imageOffsetYPx: float32): float32 {.inline.} =
+  ## Distance from the top of a hinted bitmap to its baseline in device pixels.
+  round(descentPx - imageOffsetYPx)
 
 proc imageBoundsFor(path: Path, fallbackSize: Vec2): Rect =
   var bounds = path.computeBounds().snapToPixels()
@@ -184,7 +191,7 @@ proc renderGlyphIdGlyph*(
       if hinted:
         # The image origin lands on a whole device pixel, so a whole-pixel
         # baseline keeps hinted edges on the pixel grid.
-        round(descent.scaled() - imageOffsetPx.y)
+        hintedGlyphBaselineY(descent.scaled(), imageOffsetPx.y)
       else:
         descent.scaled() - imageOffsetPx.y
     transform = translate(vec2(originX, baselineY)) * scale(vec2(pathScale, -pathScale))

@@ -14,6 +14,9 @@ import ./common/typefaces
 from ./common/textbackends/state import textLcdLayout
 export figbackend
 
+when figdrawTextBackend == "harfnim":
+  from ./common/textrasters/glyphid_raster import hintedGlyphBaselineY
+
 when defined(useFigDrawTextures):
   import ./utils/[drawboxes, drawshadows]
 
@@ -590,6 +593,11 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         glyphPos = glyphLocalPos(glyph.pos, glyph.descent) + glyph.imageOffset.scaled()
         subpixelShift = 0.0'f32
         subpixelVariant = 0
+      when figdrawTextBackend == "harfnim":
+        let snapBaseline = snap.aligned and glyph.lightHinted
+        if snapBaseline:
+          # Glyphs on the same baseline can have different bitmap origins.
+          glyphPos.y = glyph.pos.y.scaled()
       if subpixelPositioning and not glyph.hasFullHinting():
         let fractionalX = snap.snapGlyph(glyphPos)
         if glyphVariantSubpixelPositioning:
@@ -598,6 +606,10 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
           subpixelShift = fractionalX
       else:
         snap.roundGlyph(glyphPos)
+      when figdrawTextBackend == "harfnim":
+        if snapBaseline:
+          glyphPos.y -=
+            hintedGlyphBaselineY(glyph.descent.scaled(), glyph.imageOffset.y.scaled())
       glyphPos.x -= lcdImagePadding(lcdFiltering)
 
       let glyphId = glyph.glyphImageHash(lcdFiltering, lcdLayout, subpixelVariant)
