@@ -24,9 +24,19 @@ layout(location = 10) in vec4 vRectMaskRadii;
 layout(location = 11) in vec4 vRectMaskMatX;
 layout(location = 12) in vec4 vRectMaskMatY;
 
+#ifdef LCD_BLEND
+// Built as sdf_lcd.frag.spv for the pipeline that blends with
+// VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR (the dualSrcBlend feature).
+layout(location = 0, index = 0) out vec4 fragColor;
+layout(location = 0, index = 1) out vec4 fragBlend;
+#else
 layout(location = 0) out vec4 fragColor;
+#endif
 
 const uint sdfModeAtlas = 0u;
+// Glyph image whose red, green and blue hold the coverage of the left,
+// middle and right subpixels (LCD text).
+const uint sdfModeAtlasLcd = 22u;
 const uint sdfModeDropShadow = 7u;
 const uint sdfModeDropShadowAA = 8u;
 const uint sdfModeInsetShadow = 9u;
@@ -305,8 +315,16 @@ void main() {
   float sdfFactor = vSdfFactors.x;
   float sdfSpread = vSdfFactors.y;
   float alpha = 0.0;
+  vec3 lcdCoverage = vec3(1.0);
+  bool lcdQuad = false;
 
-  if (sdfModeInt == sdfModeAtlas) {
+  if (sdfModeInt == sdfModeAtlasLcd) {
+    // Premultiplied atlas pixels: each channel is its subpixel's coverage.
+    // Without per-channel blending the glyph uses the mean coverage.
+    lcdCoverage = texture(atlasTex, vUv).rgb;
+    lcdQuad = true;
+    fragColor = vec4(vColor.rgb, vColor.a * dot(lcdCoverage, vec3(1.0 / 3.0)));
+  } else if (sdfModeInt == sdfModeAtlas) {
     vec4 tex = texture(atlasTex, vUv);
     // Pixie atlas pixels are premultiplied. This pipeline blends straight alpha.
     vec3 straightRgb = tex.a > 0.0 ? tex.rgb / tex.a : vec3(0.0);
@@ -424,10 +442,20 @@ void main() {
     }
   }
 
-  fragColor.a *= rectMaskAlpha(vPos);
+  float coverageMask = rectMaskAlpha(vPos);
 
   if (uFS.maskTexEnabled != 0u) {
     vec2 normalizedPos = vec2(vPos.x / uFS.windowFrame.x, 1.0 - vPos.y / uFS.windowFrame.y);
-    fragColor.a *= texture(maskTex, normalizedPos).r;
+    coverageMask *= texture(maskTex, normalizedPos).r;
   }
+  fragColor.a *= coverageMask;
+
+#ifdef LCD_BLEND
+  // Blended as fragColor + dst * (1 - fragBlend): premultiplied color with
+  // a separate coverage for each of red, green and blue.
+  vec3 channelAlpha =
+    lcdQuad ? lcdCoverage * (vColor.a * coverageMask) : vec3(fragColor.a);
+  fragBlend = vec4(channelAlpha, fragColor.a);
+  fragColor = vec4(fragColor.rgb * channelAlpha, fragColor.a);
+#endif
 }

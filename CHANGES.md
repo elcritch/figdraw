@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+## 0.53.4
+
+- LCD filtering now renders real subpixel text in place of the earlier
+  grayscale blur. Glyph coverage is drawn at three times the horizontal
+  resolution and filtered with FreeType's five-tap LCD filter. The OpenGL
+  (desktop GLSL) and Vulkan (`dualSrcBlend`) shaders blend each color channel
+  with its own coverage through dual-source blending.
+- Add `setTextLcdLayout()` for RGB and BGR subpixel order.
+- Add `BackendContext.supportsLcdText()` and `drawGlyphImage()`. Text uses LCD
+  rendering when `textLcdFilteringEnabled()` and `supportsLcdText()` are both
+  true; otherwise it stays grayscale.
+- `applyLcdFilter()` is deprecated.
+
+## 0.53.3
+
+- The `textBackendHarfnim` feature rasterizes glyphs hinted for their pixel
+  size using TrueType bytecode or HarfNim's automatic hinter.
+  `TextHinting.Light` fits Y and preserves fractional X placement.
+  `TextHinting.Full` fits both axes and places fitted glyphs at whole
+  device pixels. `TextHinting.None` disables hinting. Text advances and
+  existing layouts retain their geometry.
+- The `textBackendHarfnim` feature requires HarfNim 0.3.5 or later and
+  Harfbuzzy 0.8.3 or later.
+
 ## 0.53.2
 
 - Require Harfbuzzy 0.8.1 or later, and upstream HarfNim 0.2.1 or later for

@@ -87,7 +87,10 @@ type OpenGlContext* = ref object of figbackend.BackendContext
   opacityGroups: seq[OpacityGroup]
   opacityDepth: int
   frameBegun, maskBegun: bool
+  frameHasOpaqueBackdrop: bool
   batchHasRectMask: bool
+  batchHasLcdText: bool
+  lcdBlendSupported: bool ## Desktop GLSL shaders with dual-source outputs are loaded.
   pixelate*: bool ## Makes texture look pixelated, like a pixel game.
   pixelScale*: float32 ## Multiple scaling factor.
   textLcdFilteringEnabled: bool
@@ -283,6 +286,7 @@ proc ensureBackdropBlurTempTexture(ctx: OpenGlContext, frameSize: Vec2) =
   ctx.backdropBlurTempTexture = replacement
 
 proc loadGlslEsShaders(ctx: OpenGlContext) =
+  ctx.lcdBlendSupported = false
   ctx.maskShader =
     newShaderStatic("glsl/emscripten/atlas.vert", "glsl/emscripten/mask.frag")
   ctx.mainShader =
@@ -302,6 +306,7 @@ proc loadDesktopGlslShaders(ctx: OpenGlContext) =
     newShaderStatic("glsl/atlas_rect_mask.vert", "glsl/atlas_rect_mask.frag")
   ctx.blurShader = newShaderStatic("glsl/blur.vert", "glsl/blur.frag")
   ctx.compositeShader = newShaderStatic("glsl/blur.vert", "glsl/composite.frag")
+  ctx.lcdBlendSupported = true
 
 proc newContext*(
     atlasSize = 1024,
@@ -850,6 +855,12 @@ proc flush(ctx: OpenGlContext, maskTextureRead: int = -1) =
       "subpixelPositioningEnabled", ctx.textSubpixelPositioningEnabled
     )
 
+  # Transparent targets use mean coverage so the result can be composited.
+  let lcdBlend =
+    ctx.frameHasOpaqueBackdrop and ctx.batchHasLcdText and not ctx.maskBegun
+  if ctx.activeShader.hasUniform("lcdBlendEnabled"):
+    ctx.activeShader.setUniform("lcdBlendEnabled", lcdBlend)
+
   if ctx.activeShader.hasUniform("atlasTex"):
     glActiveTexture(GL_TEXTURE0)
     glBindTexture(GL_TEXTURE_2D, ctx.atlasTexture.textureId)
@@ -868,13 +879,26 @@ proc flush(ctx: OpenGlContext, maskTextureRead: int = -1) =
 
   ctx.activeShader.bindUniforms()
 
+  if lcdBlend:
+    # Dual-source blending: the shader's second output holds a coverage for
+    # each color channel, so LCD glyphs blend red, green and blue separately.
+    glBlendFuncSeparate(
+      GL_ONE, GL_ONE_MINUS_SRC1_COLOR, GL_ONE, GL_ONE_MINUS_SRC1_ALPHA
+    )
+
   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ctx.indices.buffer.bufferId)
   glDrawElements(
     GL_TRIANGLES, ctx.indices.buffer.count.GLint, ctx.indices.buffer.componentType, nil
   )
 
+  if lcdBlend:
+    glBlendFuncSeparate(
+      GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA
+    )
+
   ctx.quadCount = 0
   ctx.batchHasRectMask = false
+  ctx.batchHasLcdText = false
 
 proc checkBatch(ctx: OpenGlContext) =
   if ctx.quadCount == ctx.maxQuads:
@@ -1394,9 +1418,14 @@ proc drawUvRect(ctx: OpenGlContext, at, to: Vec2, uvAt, uvTo: Vec2, color: Color
   inc ctx.quadCount
 
 proc drawUvRect(
-    ctx: OpenGlContext, at, to: Vec2, uvAt, uvTo: Vec2, colors: array[4, ColorRGBA]
+    ctx: OpenGlContext,
+    at, to: Vec2,
+    uvAt, uvTo: Vec2,
+    colors: array[4, ColorRGBA],
+    mode = 0,
 ) =
-  ## Adds an image rect with explicit per-vertex colors.
+  ## Adds an image rect with explicit per-vertex colors, drawn with the
+  ## shader's sdf `mode` (plain atlas sampling by default).
   ctx.checkBatch()
 
   assert ctx.quadCount < ctx.maxQuads
@@ -1449,9 +1478,9 @@ proc drawUvRect(
   ctx.sdfFactors.data.setVert2(offset + 3, defaultFactors)
 
   when defined(emscripten):
-    let modeVal = 0.0'f32
+    let modeVal = mode.float32
   else:
-    let modeVal = 0'u16
+    let modeVal = mode.uint16
   ctx.sdfModeAttr.data[offset + 0] = modeVal
   ctx.sdfModeAttr.data[offset + 1] = modeVal
   ctx.sdfModeAttr.data[offset + 2] = modeVal
@@ -1525,6 +1554,31 @@ method drawImage*(
       rect.wh * ctx.atlasSize.float32
   let (uvAt, uvTo) = imageUvBounds(rect, flipY)
   ctx.drawUvRect(pos, pos + drawSize, uvAt, uvTo, colors)
+
+const sdfModeAtlasLcd = 22
+  ## Shader mode for glyph images that hold subpixel coverage in red, green
+  ## and blue; see `atlas.frag`.
+
+proc lcdTextActive(ctx: OpenGlContext): bool =
+  ctx.textLcdFilteringEnabled and ctx.lcdBlendSupported
+
+method drawGlyphImage*(
+    ctx: OpenGlContext, imageId: Hash, pos: Vec2, colors: array[4, ColorRGBA]
+) =
+  var rect: Rect
+  if not ctx.tryGetImageRect(imageId, rect):
+    return
+  let
+    to = pos + rect.wh * ctx.atlasSize.float32
+    (uvAt, uvTo) = imageUvBounds(rect, false)
+  if not ctx.lcdTextActive() or ctx.maskBegun:
+    # Mask passes keep only alpha: the largest of the subpixel coverages.
+    ctx.drawUvRect(pos, to, uvAt, uvTo, colors)
+    return
+  ctx.drawUvRect(pos, to, uvAt, uvTo, colors, sdfModeAtlasLcd)
+  if ctx.opacityDepth == 0:
+    # Opacity groups start transparent and require scalar coverage.
+    ctx.batchHasLcdText = true
 
 method drawImageAdj*(
     ctx: OpenGlContext,
@@ -2342,6 +2396,10 @@ method pixelScale*(ctx: OpenGlContext): float32 =
 method textLcdFilteringEnabled*(ctx: OpenGlContext): bool =
   ctx.textLcdFilteringEnabled
 
+method supportsLcdText*(ctx: OpenGlContext): bool =
+  ## LCD text needs dual-source blending, which the GLSL ES profile lacks.
+  ctx.lcdBlendSupported
+
 method setTextLcdFilteringEnabled*(ctx: OpenGlContext, enabled: bool) =
   ctx.textLcdFilteringEnabled = enabled
 
@@ -2384,6 +2442,8 @@ method beginFrame*(
           )
         else:
           color(0, 0, 0, 0)
+  # An uncleared OpenGL backbuffer may contain transparent pixels.
+  ctx.frameHasOpaqueBackdrop = clearTarget and clearColor.a >= 1.0'f32
   glBindFramebuffer(GL_FRAMEBUFFER, ctx.renderFramebuffer)
   glDisable(GL_SCISSOR_TEST)
   glDisable(GL_DEPTH_TEST)

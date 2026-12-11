@@ -1,4 +1,4 @@
-import std/[hashes, options, os, tables, tempfiles, unicode, unittest]
+import std/[hashes, math, options, os, tables, tempfiles, unicode, unittest]
 
 from std/strutils import repeat
 
@@ -849,7 +849,9 @@ suite "fontutils":
       h = h !& getContentHash(box.wh, spans, Left, Top)
       h = h !& hash(figUiScale())
       !$h
-    if textBackend() in ["harfbuzzy", "harfnim", "hybrid"]:
+    if textBackend() == "harfnim":
+      expectedHash = hash((expectedHash, @[uiFont], textHinting()))
+    elif textBackend() in ["harfbuzzy", "hybrid"]:
       expectedHash = hash((expectedHash, @[uiFont]))
     check arrangement.contentHash == expectedHash
     check arrangement.spans.len == spans.len
@@ -1803,6 +1805,187 @@ suite "fontutils":
       check image.opaqueBounds().w > 0
       check image.opaqueBounds().h > 0
 
+  when figdrawTextBackend == "harfnim":
+    proc edgeRowAlpha(image: Image): tuple[top, belowTop, aboveBottom, bottom: uint8] =
+      ## Strongest alpha in the first two and last two inked rows.
+      var rows: seq[uint8]
+      for y in 0 ..< image.height:
+        var strongest = 0'u8
+        for x in 0 ..< image.width:
+          strongest = max(strongest, image[x, y].a)
+        if strongest > 0:
+          rows.add strongest
+      if rows.len >= 2:
+        result = (rows[0], rows[1], rows[^2], rows[^1])
+
+    proc ubuntuFontAt(size: float32): FigFont =
+      let fontData = readFile(figDataDir() / "Ubuntu.ttf")
+      let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
+      FigFont(typefaceId: typefaceId, size: size)
+
+    proc typesetGlyph(font: FigFont, rune: string): GlyphArrangement =
+      typeset(
+        rect(0, 0, 200, 60),
+        [(fs(font), rune)],
+        hAlign = Left,
+        vAlign = Top,
+        minContent = false,
+        wrap = false,
+      )
+
+    proc visibleGlyph(arrangement: GlyphArrangement): GlyphPosition =
+      for glyph in arrangement.glyphs():
+        if not glyph.isWhitespace:
+          return glyph
+      raise newException(ValueError, "test layout has no visible glyph")
+
+    proc glyphImageFor(rune: string, size: float32): Image =
+      typesetGlyph(ubuntuFontAt(size), rune).visibleGlyph().generateGlyph(
+        force = true, upload = false
+      )
+
+    test "light hinting puts horizontal glyph edges on the pixel grid":
+      # Unhinted, the cap height or baseline of 'H' falls between pixels at
+      # these sizes, so an edge row is lighter than the stem row next to it.
+      # Hinted, both edge rows are as dark as their neighbours. Horizontal
+      # positions stay unhinted, so stems may not reach full alpha.
+      check textHinting() == TextHinting.Light
+      let originalHinting = textHinting()
+      defer:
+        setTextHinting(originalHinting)
+      var unhintedSoftEdges = 0
+      for size in [11.0'f32, 12.5'f32, 15.0'f32]:
+        setTextHinting(TextHinting.None)
+        let plain = glyphImageFor("H", size).edgeRowAlpha()
+        if plain.top.int < plain.belowTop.int - 16 or
+            plain.bottom.int < plain.aboveBottom.int - 16:
+          inc unhintedSoftEdges
+        setTextHinting(TextHinting.Light)
+        let hinted = glyphImageFor("H", size).edgeRowAlpha()
+        check hinted.top > 0
+        check hinted.top == hinted.belowTop
+        check hinted.bottom == hinted.aboveBottom
+      check unhintedSoftEdges == 3
+
+    test "shaped and explicitly placed layouts keep their glyph images across mode changes":
+      let
+        originalHinting = textHinting()
+        font = ubuntuFontAt(12.5'f32)
+        positions = [(Rune(0xC1), vec2(0, 0))]
+      defer:
+        setTextHinting(originalHinting)
+
+      setTextHinting(TextHinting.None)
+      let plainLayouts = [typesetGlyph(font, "Á"), placeGlyphs(fs(font), positions)]
+      let plainGlyph = plainLayouts[0].visibleGlyph()
+      let plainHash = plainGlyph.hash()
+      let plainImage = plainGlyph.generateGlyph(force = true, upload = false)
+      require plainImage != nil
+
+      setTextHinting(TextHinting.Light)
+      let lightLayouts = [typesetGlyph(font, "Á"), placeGlyphs(fs(font), positions)]
+      let lightGlyph = lightLayouts[0].visibleGlyph()
+      let lightHash = lightGlyph.hash()
+      let lightImage = lightGlyph.generateGlyph(force = true, upload = false)
+      require lightImage != nil
+      check plainHash != lightHash
+      check plainGlyph.imageOffset != lightGlyph.imageOffset
+      check plainImage.data != lightImage.data
+
+      for index in 0 ..< plainLayouts.len:
+        check plainLayouts[index].contentHash != lightLayouts[index].contentHash
+        let retained = plainLayouts[index].visibleGlyph()
+        check retained.hash() == plainHash
+        let image = retained.generateGlyph(force = true, upload = false)
+        require image != nil
+        check image.data == plainImage.data
+
+      setTextHinting(TextHinting.None)
+      for layout in lightLayouts:
+        let retained = layout.visibleGlyph()
+        check retained.hash() == lightHash
+        let image = retained.generateGlyph(force = true, upload = false)
+        require image != nil
+        check image.data == lightImage.data
+
+    test "hinting fallback preserves unhinted pixels at fractional UI scale":
+      let
+        originalHinting = textHinting()
+        originalScale = figUiScale()
+      defer:
+        setTextHinting(originalHinting)
+        setFigUiScale(originalScale)
+
+      # At 7.5 ppem, Ubuntu's gasp table requests grayscale without grid fitting.
+      setFigUiScale(1.25'f32)
+      let font = ubuntuFontAt(6.0'f32)
+      var sawPadding = false
+      for rune in ["H", "Á"]:
+        setTextHinting(TextHinting.None)
+        let plainGlyph = typesetGlyph(font, rune).visibleGlyph()
+        let plainImage = plainGlyph.generateGlyph(force = true, upload = false)
+        setTextHinting(TextHinting.Light)
+        let lightGlyph = typesetGlyph(font, rune).visibleGlyph()
+        let lightImage = lightGlyph.generateGlyph(force = true, upload = false)
+        require plainImage != nil and lightImage != nil
+        let paddingPx = (plainGlyph.imageOffset.y - lightGlyph.imageOffset.y).scaled()
+        let paddingRows = paddingPx.int
+        check paddingPx == paddingRows.float32
+        sawPadding = sawPadding or paddingRows > 0
+        require lightImage.width == plainImage.width
+        require lightImage.height == plainImage.height + paddingRows
+        let padding = paddingRows * lightImage.width
+        check lightImage.data[padding .. ^1] == plainImage.data
+        setTextHinting(TextHinting.Full)
+        let fullGlyph = typesetGlyph(font, rune).visibleGlyph()
+        check fullGlyph.hinting == TextHinting.None
+        check fullGlyph.imageOffset == plainGlyph.imageOffset
+        check fullGlyph.hash(subpixelVariant = 3) == plainGlyph.hash(
+          subpixelVariant = 3
+        )
+        check fullGlyph.hash(subpixelVariant = 3) != fullGlyph.hash()
+        let fullImage = fullGlyph.generateGlyph(force = true, upload = false)
+        require fullImage != nil
+        check fullImage.data == plainImage.data
+      check sawPadding
+
+    test "full hinting uses whole-pixel bitmap origins and retains layout advances":
+      let
+        originalHinting = textHinting()
+        originalScale = figUiScale()
+      defer:
+        setTextHinting(originalHinting)
+        setFigUiScale(originalScale)
+
+      setFigUiScale(1.25'f32)
+      let font = ubuntuFontAt(10.0'f32)
+      let position = [(Rune('j'), vec2(3.21'f32, 7.34'f32))]
+      setTextHinting(TextHinting.None)
+      let plain = placeGlyphs(fs(font), position, origin = GlyphBaseline)
+      setTextHinting(TextHinting.Full)
+      let full = placeGlyphs(fs(font), position, origin = GlyphBaseline)
+      check plain.contentHash != full.contentHash
+      check plain.positions[0] == full.positions[0]
+      check plain.arrangedGlyphs[0].advance == full.arrangedGlyphs[0].advance
+      check plain.selectionRects[0] == full.selectionRects[0]
+
+      setTextHinting(TextHinting.Light)
+      let glyph = full.visibleGlyph()
+      check glyph.hinting == TextHinting.Full
+      check glyph.hash() != plain.visibleGlyph().hash()
+      check glyph.hash(subpixelVariant = 3) == glyph.hash()
+      let origin =
+        vec2(glyph.imageOffset.x, glyph.imageOffset.y - glyph.descent).scaled()
+      check origin.x < 0
+      check abs(origin.x - round(origin.x)) < 0.0001'f32
+      check abs(origin.y - round(origin.y)) < 0.0001'f32
+      let image = glyph.generateGlyph(force = true, upload = false)
+      let variant =
+        glyph.generateGlyph(force = true, upload = false, subpixelVariant = 3)
+      require image != nil and variant != nil
+      check image.opaqueBounds().w > 0
+      check variant.data == image.data
+
   test "glyph hash separates lcd filtering variants":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")
     let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
@@ -1917,19 +2100,107 @@ suite "fontutils":
     check toGlyphVariantSubpixelStep(0.999'f32) == 9
     check toGlyphVariantSubpixelStep(1.25'f32) == 9
 
-  test "lcd filter applies freetype 5-tap kernel":
-    var image = newImage(7, 1)
-    image[3, 0] = rgba(255, 255, 255, 255)
-    image.applyLcdFilter()
-
-    let expected = [0'u8, 8'u8, 77'u8, 86'u8, 77'u8, 8'u8, 0'u8]
+  test "lcd coverage spreads one subpixel with the freetype 5-tap kernel":
+    # One covered subpixel: the middle one of the third output pixel.
+    var coverage = newImage(15, 1)
+    coverage.data[7] = rgbx(255, 255, 255, 255)
+    let image = lcdFromCoverage(coverage)
+    check image.width == 5
+    # Subpixels 5..9 receive 8, 77, 86, 77, 8.
+    let expected =
+      [[0'u8, 0, 0], [0'u8, 0, 8], [77'u8, 86, 77], [8'u8, 0, 0], [0'u8, 0, 0]]
     for x in 0 ..< expected.len:
-      # Inspect the premultiplied storage that the LCD kernel filters.
       let px = image.data[x]
-      check px.r == expected[x]
-      check px.g == expected[x]
-      check px.b == expected[x]
-      check px.a == expected[x]
+      checkpoint "x=" & $x
+      check [px.r, px.g, px.b] == expected[x]
+      check px.a == max(expected[x])
+
+  test "lcd coverage keeps solid ink opaque in every channel":
+    var coverage = newImage(30, 1)
+    for x in 9 ..< 21:
+      coverage.data[x] = rgbx(255, 255, 255, 255)
+    let image = lcdFromCoverage(coverage)
+    for x in 4 .. 5:
+      let px = image.data[x]
+      check px.r == 255 and px.g == 255 and px.b == 255 and px.a == 255
+    # The edges are colored: the left edge pixel's blue leads its red.
+    check image.data[2].b > image.data[2].r
+    check image.data[7].r > image.data[7].b
+
+  test "lcd coverage swaps red and blue for bgr panels":
+    var coverage = newImage(9, 1)
+    coverage.data[3] = rgbx(255, 255, 255, 255)
+    let
+      rgb = lcdFromCoverage(coverage, TextLcdLayout.Rgb)
+      bgr = lcdFromCoverage(coverage, TextLcdLayout.Bgr)
+    for x in 0 ..< rgb.width:
+      check rgb.data[x].r == bgr.data[x].b
+      check rgb.data[x].g == bgr.data[x].g
+      check rgb.data[x].b == bgr.data[x].r
+
+  test "lcd glyph images pad the filter spread and keep the glyph origin":
+    let fontData = readFile(figDataDir() / "Ubuntu.ttf")
+    let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
+    let uiFont = FigFont(typefaceId: typefaceId, size: 16.0'f32)
+    let arrangement =
+      typeset(rect(0, 0, 200, 40), [(fs(uiFont), "l")], Left, Top, false, false)
+    var glyph: GlyphPosition
+    for g in arrangement.glyphs():
+      glyph = g
+    let
+      gray = glyph.generateGlyph(force = true, upload = false)
+      lcd = glyph.generateGlyph(lcdFiltering = true, force = true, upload = false)
+    check gray != nil and lcd != nil
+    check lcd.width == gray.width + 2 * lcdPadding
+    check lcd.height == gray.height
+    check lcdImagePadding(true) == lcdPadding.float32
+    check lcdImagePadding(false) == 0.0'f32
+    # Columns of ink line up once the padding is removed.
+    var grayInk, lcdInk = -1
+    for x in 0 ..< gray.width:
+      for y in 0 ..< gray.height:
+        if gray[x, y].a > 128 and grayInk < 0:
+          grayInk = x
+    for x in 0 ..< lcd.width:
+      for y in 0 ..< lcd.height:
+        if lcd[x, y].g > 128 and lcdInk < 0:
+          lcdInk = x
+    check lcdInk - lcdPadding == grayInk
+    var colored = false
+    for px in lcd.data:
+      if abs(px.r.int - px.b.int) > 32:
+        colored = true
+    check colored
+
+  test "lcd subpixel order stays consistent across glyph key, raster and upload":
+    let fontData = readFile(figDataDir() / "Ubuntu.ttf")
+    let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
+    let uiFont = FigFont(typefaceId: typefaceId, size: 16.0'f32)
+    let arrangement =
+      typeset(rect(0, 0, 200, 40), [(fs(uiFont), "a")], Left, Top, false, false)
+    var glyph: GlyphPosition
+    for g in arrangement.glyphs():
+      glyph = g
+    let original = textLcdLayout()
+    defer:
+      setTextLcdLayout(original)
+    setTextLcdLayout(TextLcdLayout.Rgb)
+    let rgbHash = glyph.hash(lcdFiltering = true)
+    let grayHash = glyph.hash(lcdFiltering = false)
+    let rgb = glyph.generateGlyph(lcdFiltering = true, force = true, upload = false)
+    setTextLcdLayout(TextLcdLayout.Bgr)
+    check glyph.hash(lcdFiltering = true) != rgbHash
+    check glyph.hash(lcdFiltering = false) == grayHash
+    check glyph.glyphImageHash(true, TextLcdLayout.Rgb) == rgbHash
+    let messages = newImageMessageSubscription()
+    var msg: ImageMsg
+    while messages.tryRecvImageMsg(msg):
+      discard
+    discard glyph.generateGlyphWithLcdLayout(true, TextLcdLayout.Rgb, force = true)
+    require messages.tryRecvImageMsg(msg)
+    require msg.kind == ImkPutGlyphPixie
+    check msg.id == rgbHash.ImageId
+    check msg.pimg.data == rgb.data
 
   test "typeset preserves gradient span fills":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")

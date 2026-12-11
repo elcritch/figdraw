@@ -157,6 +157,7 @@ type VulkanDispatch* = ref object
   vkGetImageMemoryRequirements*: typeof(vkGetImageMemoryRequirements)
   vkGetPhysicalDeviceMemoryProperties*: typeof(vkGetPhysicalDeviceMemoryProperties)
   vkGetPhysicalDeviceProperties*: typeof(vkGetPhysicalDeviceProperties)
+  vkGetPhysicalDeviceFeatures*: typeof(vkGetPhysicalDeviceFeatures)
   vkGetPhysicalDeviceQueueFamilyProperties*:
     typeof(vkGetPhysicalDeviceQueueFamilyProperties)
   vkGetPhysicalDeviceSurfaceCapabilitiesKHR*:
@@ -259,6 +260,11 @@ proc getPhysicalDeviceProperties*(
     vk: VulkanDispatch, physicalDevice: VkPhysicalDevice
 ): VkPhysicalDeviceProperties =
   vk.vkGetPhysicalDeviceProperties(physicalDevice, result.addr)
+
+proc getPhysicalDeviceFeatures*(
+    vk: VulkanDispatch, physicalDevice: VkPhysicalDevice
+): VkPhysicalDeviceFeatures =
+  vk.vkGetPhysicalDeviceFeatures(physicalDevice, result.addr)
 
 proc createDevice*(
     vk: VulkanDispatch,

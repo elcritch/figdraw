@@ -11,7 +11,11 @@ import ./fignodes
 import ./renderfragments
 import ./common/fontglyphs
 import ./common/typefaces
+from ./common/textbackends/state import textLcdLayout
 export figbackend
+
+when figdrawTextBackend == "harfnim":
+  from ./common/textrasters/glyphid_raster import hintedGlyphBaselineY
 
 when defined(useFigDrawTextures):
   import ./utils/[drawboxes, drawshadows]
@@ -539,7 +543,8 @@ proc roundGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2) =
 proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} =
   ## Render characters (glyphs)
   let
-    lcdFiltering = ctx.textLcdFilteringEnabled()
+    lcdFiltering = ctx.textLcdFilteringEnabled() and ctx.supportsLcdText()
+    lcdLayout = textLcdLayout()
     subpixelPositioning = ctx.textSubpixelPositioningEnabled()
     glyphVariantSubpixelPositioning =
       subpixelPositioning and ctx.textSubpixelGlyphVariantsEnabled()
@@ -588,7 +593,12 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         glyphPos = glyphLocalPos(glyph.pos, glyph.descent) + glyph.imageOffset.scaled()
         subpixelShift = 0.0'f32
         subpixelVariant = 0
-      if subpixelPositioning:
+      when figdrawTextBackend == "harfnim":
+        let snapBaseline = snap.aligned and glyph.lightHinted
+        if snapBaseline:
+          # Glyphs on the same baseline can have different bitmap origins.
+          glyphPos.y = glyph.pos.y.scaled()
+      if subpixelPositioning and not glyph.hasFullHinting():
         let fractionalX = snap.snapGlyph(glyphPos)
         if glyphVariantSubpixelPositioning:
           subpixelVariant = toGlyphVariantSubpixelStep(fractionalX)
@@ -596,17 +606,18 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
           subpixelShift = fractionalX
       else:
         snap.roundGlyph(glyphPos)
+      when figdrawTextBackend == "harfnim":
+        if snapBaseline:
+          glyphPos.y -=
+            hintedGlyphBaselineY(glyph.descent.scaled(), glyph.imageOffset.y.scaled())
+      glyphPos.x -= lcdImagePadding(lcdFiltering)
 
-      let glyphId =
-        glyph.hash(lcdFiltering = lcdFiltering, subpixelVariant = subpixelVariant)
+      let glyphId = glyph.glyphImageHash(lcdFiltering, lcdLayout, subpixelVariant)
 
       ctx.setTextSubpixelShift(subpixelShift)
       if glyphId notin ctx.entries:
-        let img = glyph.generateGlyph(
-          lcdFiltering = lcdFiltering,
-          subpixelVariant = subpixelVariant,
-          force = true,
-          upload = false,
+        let img = glyph.generateGlyphWithLcdLayout(
+          lcdFiltering, lcdLayout, subpixelVariant, force = true, upload = false
         )
         if img != nil:
           ctx.putImage(glyphId, img)
@@ -617,7 +628,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
           ctx.setTextSubpixelShift(0.0'f32)
           continue
 
-      ctx.drawImage(glyphId, glyphPos, glyph.fill.gradientColors(), false)
+      ctx.drawGlyphImage(glyphId, glyphPos, glyph.fill.gradientColors())
       if subpixelPositioning:
         ctx.setTextSubpixelShift(0.0'f32)
   ctx.setTextSubpixelShift(0.0'f32)

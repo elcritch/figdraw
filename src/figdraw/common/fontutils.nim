@@ -251,6 +251,12 @@ proc placeGlyphs*(
   if glyphs.len == 0:
     return
 
+  let hinting =
+    when figdrawTextBackend == "harfnim":
+      textHinting()
+    else:
+      TextHinting.Light
+
   when not glyphIdRasterEnabled and figdrawTextBackend notin ["hybrid", "uirelays"]:
     let fontInfo = glyphFontFor(style.font)
     let cachedFont = (font: fontInfo.font, glyph: fontInfo.glyph)
@@ -263,7 +269,9 @@ proc placeGlyphs*(
 
   for glyphIndex, (rune, pos) in glyphs:
     let resolved =
-      when glyphIdRasterEnabled or figdrawTextBackend in ["hybrid", "uirelays"]:
+      when figdrawTextBackend == "harfnim":
+        textBackend.resolvePlacedGlyph(style.font, rune, hinting)
+      elif glyphIdRasterEnabled or figdrawTextBackend in ["hybrid", "uirelays"]:
         textBackend.resolvePlacedGlyph(style.font, rune)
       else:
         (
@@ -272,6 +280,8 @@ proc placeGlyphs*(
           advance: cachedFont.font.typeface.getAdvance(rune) * cachedFont.font.scale,
           imageOffset: vec2(0, 0),
           skipsRaster: rune.isWhiteSpace,
+          hinting: TextHinting.Light,
+          lightHinted: false,
         )
     let baselineOffset = resolved.glyphFont.descentAdj
     var baselinePos = pos
@@ -304,6 +314,8 @@ proc placeGlyphs*(
       ),
       rune: rune,
       isWhitespace: resolved.skipsRaster,
+      hinting: resolved.hinting,
+      lightHinted: resolved.lightHinted,
       pos: baselinePos,
       advance: vec2(resolved.advance, 0),
       offset: vec2(0, 0),
@@ -335,6 +347,8 @@ proc placeGlyphs*(
   result.lines = @[0 .. glyphs.len - 1]
   when runtimeTextBackends:
     result.contentHash = hash((!$contentHash, selectedTextBackend()))
+  elif figdrawTextBackend == "harfnim":
+    result.contentHash = hash((!$contentHash, hinting))
   else:
     result.contentHash = !$contentHash
 

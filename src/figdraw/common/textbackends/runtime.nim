@@ -51,6 +51,8 @@ proc resolvePlacedGlyph*(
   advance: float32,
   imageOffset: Vec2,
   skipsRaster: bool,
+  hinting: TextHinting,
+  lightHinted: bool,
 ] =
   if selectedTextBackend() == TextBackendKind.Pixie:
     let info = glyphFontFor(font)
@@ -60,6 +62,8 @@ proc resolvePlacedGlyph*(
       info.font.typeface.getAdvance(rune) * info.font.scale,
       vec2(0, 0),
       rune.isWhiteSpace,
+      TextHinting.Light,
+      false,
     )
   else:
     result = harfbuzzyBackend.resolvePlacedGlyph(font, rune)

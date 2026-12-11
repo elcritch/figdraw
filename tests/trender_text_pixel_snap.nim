@@ -16,23 +16,31 @@ const
   RegionW = 300
   RegionH = 40
 
-proc textRenders(origin: Vec2, text: string): proc(w, h: float32): Renders {.closure.} =
+type TextSpan = tuple[text: string, size: float32, color: ColorRGBA]
+
+proc textRenders(
+    origin: Vec2, spans: seq[TextSpan]
+): proc(w, h: float32): Renders {.closure.} =
   ## A white window with one line of dark text whose box starts at `origin`.
   result = proc(w, h: float32): Renders =
     setFigDataDir(getCurrentDir() / "data")
     let
       typefaceId =
         loadTypeface("Ubuntu.ttf", readFile(figDataDir() / "Ubuntu.ttf"), TTF)
-      font = FigFont(typefaceId: typefaceId, size: 13.0'f32)
       box = rect(origin.x, origin.y, 260, 20)
-      layout = typeset(
-        rect(0, 0, box.w, box.h),
-        [(fs(font, fill(rgba(20, 20, 20, 255))), text)],
-        hAlign = Left,
-        vAlign = Top,
-        minContent = false,
-        wrap = false,
+    var styledSpans: seq[(FontStyle, string)]
+    for (text, size, color) in spans:
+      styledSpans.add (
+        fs(FigFont(typefaceId: typefaceId, size: size), fill(color)), text
       )
+    let layout = typeset(
+      rect(0, 0, box.w, box.h),
+      styledSpans,
+      hAlign = Left,
+      vAlign = Top,
+      minContent = false,
+      wrap = false,
+    )
     var list = RenderList()
     discard list.addRoot(
       Fig(
@@ -48,15 +56,18 @@ proc textRenders(origin: Vec2, text: string): proc(w, h: float32): Renders {.clo
     result = Renders(layers: initOrderedTable[ZLevel, RenderList]())
     result.layers[0.ZLevel] = list
 
-proc renderAt(origin: Vec2, name: string, text = TextValue): Image =
+proc renderAt(origin: Vec2, name: string, spans: seq[TextSpan]): Image =
   let outPath = ensureTestOutputDir() / name
   renderAndScreenshotOnce(
-    makeRenders = textRenders(origin, text),
+    makeRenders = textRenders(origin, spans),
     outputPath = outPath,
     windowW = 320,
     windowH = 80,
     title = "figdraw test: text pixel snapping",
   )
+
+proc renderAt(origin: Vec2, name: string, text = TextValue): Image =
+  renderAt(origin, name, @[(text, 13.0'f32, rgba(20, 20, 20, 255))])
 
 proc luma(px: ColorRGBX): int =
   (px.r.int + px.g.int + px.b.int) div 3
@@ -122,6 +133,59 @@ suite "text pixel snapping":
       checkpoint "aligned=" & $alignedEnergy & " fractional=" & $fractionalEnergy
       check alignedEnergy > 0
       check fractionalEnergy.float >= alignedEnergy.float * 0.9
+
+  when figdrawTextBackend == "harfnim":
+    when not UseVulkanBackend and not UseMetalBackend:
+      test "light-hinted glyphs of mixed sizes land on a shared device row":
+        block render:
+          let
+            originalScale = figUiScale()
+            originalHinting = textHinting()
+          defer:
+            setFigUiScale(originalScale)
+            setTextHinting(originalHinting)
+          setFigUiScale(1.25'f32)
+          setTextHinting(TextHinting.Light)
+          let spans = @[
+            ("H", 10.0'f32, rgba(0, 0, 0, 255)), ("H", 10.25'f32, rgba(255, 0, 0, 255))
+          ]
+          var image: Image
+          try:
+            image = renderAt(vec2(0, 0), "text_light_mixed_sizes.png", spans)
+          except ValueError:
+            skip()
+            break render
+          var blackBottom = -1
+          var redBottom = -1
+          for y in 0 ..< RegionH:
+            for x in 0 ..< 40:
+              let pixel = image[x, y]
+              if pixel.g < 250'u8:
+                if pixel.r < 250'u8:
+                  blackBottom = y
+                else:
+                  redBottom = y
+          check blackBottom >= 0
+          check redBottom == blackBottom
+
+    test "fully hinted glyphs snap fractional rows and columns in both subpixel modes":
+      let originalHinting = textHinting()
+      defer:
+        setTextHinting(originalHinting)
+      setTextHinting(TextHinting.Full)
+      for variants in ["0", "1"]:
+        putEnv("FIGDRAW_TEXT_SUBPIXEL_GLYPH_VARIANTS", variants)
+        var aligned, fractional: Image
+        try:
+          aligned =
+            renderAt(vec2(10.0, 20.0), "text_full_aligned_" & variants & ".png", "H")
+          fractional =
+            renderAt(vec2(10.3, 20.3), "text_full_fractional_" & variants & ".png", "H")
+        except ValueError:
+          skip()
+          break
+        check aligned.edgeEnergy(8, 16) > 0
+        check maxDifference(aligned, fractional, 8, 16) <= 1
 
 suite "standard text pixel snapping":
   setup:

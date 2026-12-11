@@ -97,6 +97,7 @@ type
     source*: GlyphSourceRange
     rune*: Rune
     isWhitespace*: bool
+    hinting*: TextHinting
     pos*: Vec2
     imageOffset*: Vec2
     rect*: Rect
@@ -254,6 +255,12 @@ Raster dispatch follows the selected backend:
 - `harfbuzzy` renders by `fontId + glyphId` through the glyph-id raster
   provider. Variable axes stored on the resolved `FigFont` are applied before
   drawing glyph outlines.
+- `harfnim` asks HarfNim for an outline hinted for the glyph's pixel size.
+  The default, `TextHinting.Light`, fits Y and keeps fractional X placement.
+  `TextHinting.Full` fits both axes and snaps fitted glyph images to whole
+  device pixels. Glyphs that fall back from Full reuse unhinted placement
+  and glyph images. Layout positions and advances still come from shaping.
+  Each layout captures the current hinting setting.
 - `pixie` and `hybrid` render through Pixie's rune raster path.
 
 Selection and hit testing use source ranges, not glyph ids.
