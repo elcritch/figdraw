@@ -55,7 +55,8 @@ feature "surfer":
   # TODO: Put this in surfer's manifest.
 feature "siwin":
   # Follow Siwin #68 until the synchronous resize changes are released.
-  requires "gh:elcritch/siwin#cocoa-synchronous-resize-render"
+  #requires "gh:elcritch/siwin#ios-uikit"
+  requires "siwin#ios-uikit"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
