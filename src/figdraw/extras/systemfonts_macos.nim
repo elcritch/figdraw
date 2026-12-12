@@ -1,4 +1,4 @@
-## Native installed-font lookup for macOS.
+## Core Text font lookup for macOS and iOS.
 ##
 ## Core Text may substitute a fallback when asked to create an unknown font.
 ## Every result is therefore checked against the requested family, full, or
@@ -12,6 +12,26 @@ import ./systemfonttypes
 
 {.passL: "-framework CoreFoundation".}
 {.passL: "-framework CoreText".}
+
+when defined(ios):
+  import darwin/objc/runtime
+  from darwin/core_graphics/cggeometry import CGFloat
+
+  {.passL: "-framework UIKit".}
+
+  type UIFont = ptr object of NSObject
+  var UIFontTextStyleBody {.importc.}: NSString
+
+  proc preferredFontForTextStyle(
+    t: typedesc[UIFont], style: NSString
+  ): UIFont {.objc: "preferredFontForTextStyle:".}
+
+  proc pointSize(font: UIFont): CGFloat {.objc.}
+
+  proc preferredBodyFontSize*(): float32 =
+    ## UIKit's Body text size in logical points, including Dynamic Type.
+    ## Read again after the preferred content size category changes.
+    UIFont.preferredFontForTextStyle(UIFontTextStyleBody).pointSize().float32
 
 type
   CFIndex = clong
@@ -349,6 +369,15 @@ proc findNativeSystemTypeface*(names: openArray[string]): SystemFontProviderResu
 
   result = systemFontProviderMatch(none(SystemTypeface))
   for name in names:
+    when defined(ios):
+      if name == "system-ui":
+        # UIFont bridges to CTFont. UIKit owns the borrowed Body font.
+        let font = UIFont.preferredFontForTextStyle(UIFontTextStyleBody)
+        if not font.isNil:
+          let match = cast[CTFontRef](font).resolvedTypeface()
+          if match.isSome:
+            return systemFontProviderMatch(match)
+        continue
     if name.normalizedName().len == 0:
       continue
     let requestedName = name.cfString()

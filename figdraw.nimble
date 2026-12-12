@@ -24,7 +24,9 @@ requires "opengl"
 requires "vmath"
 
 when defined(macosx):
-  requires "https://github.com/elcritch/metalx >= 0.4.2 "
+  requires "gh:elcritch/metalx#fix/metal-clear-color"
+elif defined(ios):
+  requires "gh:elcritch/metalx#fix/metal-clear-color"
 when defined(linux) or defined(bsd) or defined(windows):
   requires "https://github.com/treeform/vk14#183cf440d6460d97c6b35d6346079d9982f8cd57"
 
@@ -61,7 +63,7 @@ feature "uirelays":
 feature "vulkan":
   requires "https://github.com/treeform/vk14#183cf440d6460d97c6b35d6346079d9982f8cd57"
 feature "metal":
-  requires "https://github.com/elcritch/metalx#head"
+  requires "gh:elcritch/metalx#fix/metal-clear-color"
 feature "sharedlib":
   requires "nim >= 2.4.2"
   requires "gh:elcritch/binny >= 0.14.1"

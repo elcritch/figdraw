@@ -7,7 +7,11 @@ static:
   doAssert UseMetalBackend and not UseOpenGlFallback
 
 proc scene(
-    size: Vec2, face: TypefaceId, time: float32, paused, editing: bool, title: string
+    size: Vec2,
+    face: TypefaceId,
+    time, bodySize: float32,
+    paused, editing: bool,
+    title: string,
 ): Renders =
   let
     nodes = newRenders()
@@ -95,21 +99,39 @@ proc scene(
     label(
       if editing: "Return to finish" else: "Siwin   /   UIKit   /   Metal",
       size.y * 0.155'f32 + 43,
-      16,
+      bodySize,
       rgba(159, 177, 219, 255),
     )
-  label(if paused: "Tap to play" else: "Tap to pause", size.y * 0.86'f32, 18, colors[1])
+  label(
+    if paused: "Tap to play" else: "Tap to pause",
+    size.y * 0.86'f32,
+    bodySize,
+    colors[1],
+  )
   if not small and not editing:
-    label("Tap the title to edit", size.y * 0.86'f32 + 30, 15, rgba(159, 177, 219, 255))
+    label(
+      "Tap the title to edit",
+      size.y * 0.86'f32 + max(30.0'f32, bodySize * 1.4'f32),
+      bodySize * 0.88'f32,
+      rgba(159, 177, 219, 255),
+    )
   nodes
 
+var renderer: FigRenderer[SiwinRenderBackend]
+
+proc sceneChanged(event: UIKitSceneEvent) =
+  if event == UIKitSceneEvent.didEnterBackground and renderer != nil:
+    # Siwin has paused its display link. Drain the last submitted Metal frame
+    # before UIKit restricts GPU access, even if the scene stays connected.
+    renderer.finishPendingFrames()
+
 proc connect() =
-  const fontData = staticRead("../../data/Ubuntu.ttf")
+  registerStaticTypeface("Ubuntu", "../../data/Ubuntu.ttf")
   let
     window = newSiwinWindow(size = ivec2(0, 0))
     autoScale = window.configureUiScale()
-    renderer = newFigRenderer(atlasSize = 1024, backendState = SiwinRenderBackend())
-    face = loadTypeface("Ubuntu", fontData, TTF)
+    face = loadTypeface("system-ui", ["Ubuntu"])
+  renderer = newFigRenderer(atlasSize = 1024, backendState = SiwinRenderBackend())
   renderer.setupBackend(window)
   echo "Orbits display ",
     window.logicalSize(),
@@ -118,8 +140,11 @@ proc connect() =
     "x, backing ",
     window.backingSize(),
     " pixels, text hinting ",
-    textHinting()
+    textHinting(),
+    ", Body size ",
+    preferredBodyFontSize()
   var
+    bodySize = preferredBodyFontSize()
     elapsed = 0'f32
     paused = false
     editing = false
@@ -162,19 +187,24 @@ proc connect() =
         title = (title & e.text).runeSubStr(0, 18)
     ,
     onTick: proc(e: TickEvent) =
+      let preferredSize = preferredBodyFontSize()
+      if preferredSize != bodySize:
+        bodySize = preferredSize
+        e.window.redraw()
       if not paused:
         elapsed += e.deltaTime.inMicroseconds.float32 / 1_000_000
         e.window.redraw()
     ,
     onRender: proc(e: RenderEvent) =
       let size = e.window.logicalSize()
-      var nodes = scene(size, face, elapsed, paused, editing, title)
+      var nodes = scene(size, face, elapsed, bodySize, paused, editing, title)
       renderer.beginFrame()
       renderer.renderFrame(nodes, size)
       renderer.endFrame(),
     onClose: proc(e: CloseEvent) =
-      renderer.finishPendingFrames(),
+      renderer.finishPendingFrames()
+      renderer = nil,
   )
 
 when isMainModule:
-  runUIKitApp(connect)
+  runUIKitApp(connect, sceneChanged)

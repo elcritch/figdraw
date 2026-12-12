@@ -36,6 +36,9 @@ suite "system fonts":
     when defined(windows):
       check sans == @["Segoe UI", "Arial", "Tahoma", "Verdana"]
       check mono == @["Cascadia Mono", "Consolas", "Courier New"]
+    elif defined(ios):
+      check sans == @["system-ui", "Arial"]
+      check mono == @["SFUIMono.ttf", "Courier New"]
     elif defined(macosx):
       check sans == @["Helvetica", "Arial", "SFNS"]
       check mono == @["Menlo", "SF Mono", "Monaco"]
@@ -154,7 +157,6 @@ suite "system fonts":
   test "OpenType metadata selects a regular collection face independent of filename":
     let
       tempDir = getTempDir() / "figdraw-system-font-metadata-test"
-      sourcePath = getCurrentDir() / "deps/pixie/tests/fonts/PTSans.ttc"
       collectionPath = tempDir / "unrelated-name.ttc"
     if not dirExists(tempDir):
       createDir(tempDir)
@@ -163,7 +165,12 @@ suite "system fonts":
       if dirExists(tempDir):
         removeDir(tempDir)
 
-    var data = readFile(sourcePath)
+    when defined(ios):
+      # Simulator processes start outside the Atlas workspace.
+      const fixture = staticRead("../deps/pixie/tests/fonts/PTSans.ttc")
+      var data = fixture
+    else:
+      var data = readFile(getCurrentDir() / "deps/pixie/tests/fonts/PTSans.ttc")
     swap(data[12], data[16])
     swap(data[13], data[17])
     swap(data[14], data[18])
@@ -187,6 +194,12 @@ suite "system fonts":
         findSystemFontFile(["Arial", "Segoe UI", "Tahoma", "Verdana", "Calibri"])
       check font.len > 0
       check fileExists(font)
+  elif defined(ios):
+    test "UIKit Body and monospace fonts provide readable glyphs":
+      check preferredBodyFontSize() > 0
+      for role in [sfrSans, sfrMono]:
+        let path = findSystemFontFile([systemDefaultFontNames(role)[0]])
+        check canLoadTypeface(path, "Aa09")
   elif defined(macosx):
     test "find common macos system font":
       let font = findSystemFontFile(["Helvetica", "Arial", "Menlo", "SFNS"])

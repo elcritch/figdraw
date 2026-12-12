@@ -70,7 +70,12 @@ window, renderer and event handlers in that callback, then return to
 UIKit. Call `window.configureUiScale()` before layout and refresh the scale on
 resize. FigDraw lays out the scene in points and renders to the Metal layer
 at the display's pixel density. iOS defaults to Pixie text with font hinting
-off. The example embeds its font in the executable.
+off. Use `loadTypeface("system-ui")` for the UIKit Body face and
+`preferredBodyFontSize()` for its Dynamic Type size in points. The example
+checks the size while running and embeds a fallback font for devices where
+the system font file is unavailable. Pass a scene callback to
+`runUIKitApp(connect, sceneChanged)` and call `renderer.finishPendingFrames()`
+on `UIKitSceneEvent.didEnterBackground` while the display link is paused.
 
 To check the displayed frames, select a device with
 `xcrun simctl list devices available` and run the opt-in test.
