@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add iOS support through Siwin's UIKit window and Metal layer, with Pixie
+  text by default. Run `tools/ios-simulator.sh` to try the touch and keyboard
+  example in Xcode Simulator.
+
 ## 0.53.5
 
 - X11 resize frames can wait for Vulkan presentation before their window manager

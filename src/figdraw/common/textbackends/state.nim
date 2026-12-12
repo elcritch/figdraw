@@ -46,7 +46,7 @@ const figdrawTextBackend* {.strdefine.} =
     "harfbuzzy"
   elif defined(feature.figdraw.textBackendUirelays):
     "uirelays"
-  elif defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
+  elif defined(ios) or defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
     "pixie"
   else:
     "runtime"

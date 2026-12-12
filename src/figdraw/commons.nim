@@ -26,7 +26,7 @@ const UseVulkanBackend* = WantVulkanBackend and not UseOpenGlBackend
 const UseMetalBackend* =
   WantMetalBackend and not UseOpenGlBackend and not UseVulkanBackend
 const WantOpenGlFallback* {.booldefine: "figdraw.openglFallback".} =
-  UseMetalBackend or UseVulkanBackend
+  not defined(ios) and (UseMetalBackend or UseVulkanBackend)
 const UseOpenGlFallback* = WantOpenGlFallback and not UseOpenGlBackend
 
 export shared, uimaths, rchannels

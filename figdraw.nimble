@@ -54,9 +54,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Follow Siwin #68 until the synchronous resize changes are released.
-  #requires "gh:elcritch/siwin#ios-uikit"
-  requires "siwin#ios-uikit"
+  # Includes Siwin #68 (synchronized resize) and #70 (UIKit).
+  requires "gh:elcritch/siwin#ios-uikit"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
