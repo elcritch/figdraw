@@ -9,6 +9,16 @@ when defined(macosx) and not defined(ios):
     let center = image[image.width div 2, image.height div 2]
     center.r > 230 and center.g in 120'u8 .. 220'u8 and center.b < 150
 
+  proc hasSharpTitle(image: Image): bool =
+    # The white title has vertical edges that cross from dark to light in
+    # one pixel. Upscaling a 1x drawable to 2x or 3x spreads out that step.
+    var edges = 0
+    for y in image.height div 8 .. image.height div 5:
+      for x in image.width div 4 .. 3 * image.width div 4:
+        if abs(image[x, y].r.int - image[x - 1, y].r.int) > 150:
+          inc edges
+    edges > 20
+
   proc orbitsMoved(first, second: Image): bool =
     if first.width != second.width or first.height != second.height:
       return false
@@ -43,6 +53,7 @@ when defined(macosx) and not defined(ios):
         if first.isNil:
           first = frame
         elif orbitsMoved(first, frame):
+          check frame.hasSharpTitle()
           return
     if first.isNil:
       checkpoint "The app did not show the orange sun"

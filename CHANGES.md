@@ -2,9 +2,11 @@
 
 ## Unreleased
 
-- Add iOS support through Siwin's UIKit window and Metal layer, with Pixie
-  text by default. Run `tools/ios-simulator.sh` to try the touch and keyboard
-  example in Xcode Simulator.
+- Add iOS support through Siwin's UIKit window and Metal layer. iOS uses
+  Pixie text by default and starts with font hinting off. Run
+  `tools/ios-simulator.sh` to try the touch and keyboard example in Xcode Simulator.
+- Size Pixie glyph images in device pixels without applying the display
+  scale twice.
 
 ## 0.53.5
 

@@ -1849,7 +1849,6 @@ suite "fontutils":
       # these sizes, so an edge row is lighter than the stem row next to it.
       # Hinted, both edge rows are as dark as their neighbours. Horizontal
       # positions stay unhinted, so stems may not reach full alpha.
-      check textHinting() == TextHinting.Light
       let originalHinting = textHinting()
       defer:
         setTextHinting(originalHinting)
@@ -2099,6 +2098,31 @@ suite "fontutils":
     check toGlyphVariantSubpixelStep(0.59'f32) == 5
     check toGlyphVariantSubpixelStep(0.999'f32) == 9
     check toGlyphVariantSubpixelStep(1.25'f32) == 9
+
+  test "Pixie glyph bitmaps apply the display scale once":
+    let
+      originalScale = figUiScale()
+      face = loadTypeface("Ubuntu.ttf", readFile(figDataDir() / "Ubuntu.ttf"), TTF)
+    defer:
+      setFigUiScale(originalScale)
+
+    proc rasterize(scale: float32): Image =
+      setFigUiScale(scale)
+      let glyph = GlyphPosition(
+        rasterBackend: GlyphRasterBackend.Pixie,
+        fontId: face.fontWithSize(120 / scale).cacheFont(),
+        rune: Rune('F'),
+        rect: rect(0, 0, 72 / scale, 144 / scale),
+      )
+      glyph.generateGlyph(force = true, upload = false)
+
+    let reference = rasterize(1)
+    require reference != nil
+    for scale in [1.5'f32, 2, 3]:
+      let image = rasterize(scale)
+      require image != nil
+      check image.width == reference.width
+      check image.height == reference.height
 
   test "lcd coverage spreads one subpixel with the freetype 5-tap kernel":
     # One covered subpixel: the middle one of the third output pixel.

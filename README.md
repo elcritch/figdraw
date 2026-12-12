@@ -68,8 +68,9 @@ then press Return to finish. If Simulator uses the Mac keyboard, choose
 The app uses Siwin's single-scene `runUIKitApp` callback. Set up the
 window, renderer and event handlers in that callback, then return to
 UIKit. Call `window.configureUiScale()` before layout and refresh the scale on
-resize. FigDraw renders directly into the view's Metal layer and defaults to
-Pixie text on iOS. The example embeds its font in the executable.
+resize. FigDraw lays out the scene in points and renders to the Metal layer
+at the display's pixel density. iOS defaults to Pixie text with font hinting
+off. The example embeds its font in the executable.
 
 To check the displayed frames, select a device with
 `xcrun simctl list devices available` and run the opt-in test.
@@ -1605,8 +1606,9 @@ blend glyphs with their mean coverage. Mask passes also use scalar coverage.
 LCD text suits low-resolution displays. On high-density displays grayscale
 text is usually as sharp without color fringes.
 
-With the `textBackendHarfnim` feature, glyph images are also hinted for their
-pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs
+With the `textBackendHarfnim` feature, glyph images can be hinted for their
+pixel size. The default is `TextHinting.None` on iOS and `TextHinting.Light`
+elsewhere. `setTextHinting(TextHinting.Light)` fits glyphs
 vertically. `setTextHinting(TextHinting.Full)` fits both axes and places
 fitted glyphs at whole device pixels. `setTextHinting(TextHinting.None)`
 turns hinting off. A font that declines hinting keeps its unhinted outline

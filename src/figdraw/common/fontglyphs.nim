@@ -45,7 +45,7 @@ type GlyphPosition* = ref object ## Represents a glyph position after typesettin
   source*: GlyphSourceRange
   rune*: Rune
   isWhitespace*: bool
-  hinting*: TextHinting = TextHinting.Light ## Hinting retained from the layout.
+  hinting*: TextHinting = defaultTextHinting ## Hinting retained from the layout.
   lightHinted*: bool
   pos*: Vec2 # Where to draw the image character.
   imageOffset*: Vec2

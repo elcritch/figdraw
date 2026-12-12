@@ -17,7 +17,7 @@ type
     glyphId*: FontGlyphId
     advance*: float32
     imageOffset*: Vec2
-    hinting*: TextHinting = TextHinting.Light
+    hinting*: TextHinting = defaultTextHinting
     lightHinted*: bool
 
   HyphenResolver* = proc(fontId: FontId): HyphenGlyph {.closure.}

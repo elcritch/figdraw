@@ -257,11 +257,8 @@ proc placeGlyphs*(
   if glyphs.len == 0:
     return
 
-  let hinting =
-    when figdrawTextBackend == "harfnim":
-      textHinting()
-    else:
-      TextHinting.Light
+  when figdrawTextBackend == "harfnim":
+    let hinting = textHinting()
 
   when not glyphIdRasterEnabled and figdrawTextBackend notin ["hybrid", "uirelays"]:
     let fontInfo = glyphFontFor(style.font)
@@ -286,7 +283,7 @@ proc placeGlyphs*(
           advance: cachedFont.font.typeface.getAdvance(rune) * cachedFont.font.scale,
           imageOffset: vec2(0, 0),
           skipsRaster: rune.isWhiteSpace,
-          hinting: TextHinting.Light,
+          hinting: defaultTextHinting,
           lightHinted: false,
         )
     let baselineOffset = resolved.glyphFont.descentAdj

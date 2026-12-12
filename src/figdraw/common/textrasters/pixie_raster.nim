@@ -127,13 +127,12 @@ proc renderPixieGlyph*(
     for i in 0 ..< arrangement.positions.len:
       arrangement.positions[i].x += subpixelOffset
 
-  let snappedBounds = arrangement.computeBounds().snapToPixels()
-
+  # getPixieFont already sized the glyph in device pixels.
   let
-    lineHeight = font.defaultLineHeight()
-    bounds = rect(0, 0, scaled(snappedBounds.w + snappedBounds.x), scaled(lineHeight))
+    snappedBounds = arrangement.computeBounds().snapToPixels()
+    bounds = rect(0, 0, snappedBounds.w + snappedBounds.x, font.defaultLineHeight())
 
-  if bounds.w == 0 or bounds.h == 0:
+  if bounds.w <= 0 or bounds.h <= 0:
     debug "GEN IMG: ",
       rune = $rune, rectWh = repr glyphRect.wh, snapped = repr snappedBounds
     return nil

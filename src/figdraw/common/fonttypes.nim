@@ -9,7 +9,7 @@ import ./textbackends/state
 import ./textbytes
 
 export TextBackendKind, GlyphRasterBackend, figdrawTextBackend, runtimeTextBackends
-export TextHinting, textHinting, setTextHinting
+export TextHinting, defaultTextHinting, textHinting, setTextHinting
 export TextLcdLayout, textLcdLayout, setTextLcdLayout
 
 export uimaths
@@ -93,7 +93,7 @@ type
     source*: GlyphSourceRange
     rune*: Rune ## Cheap first/source rune for compatibility and diagnostics.
     isWhitespace*: bool
-    hinting*: TextHinting = TextHinting.Light ## Hinting used by the HarfNim rasterizer.
+    hinting*: TextHinting = defaultTextHinting ## Hinting used by the HarfNim rasterizer.
     lightHinted*: bool ## The Light hinter grid-fitted the glyph at the layout scale.
     pos*: Vec2
     advance*: Vec2

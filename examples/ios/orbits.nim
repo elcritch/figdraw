@@ -111,6 +111,14 @@ proc connect() =
     renderer = newFigRenderer(atlasSize = 1024, backendState = SiwinRenderBackend())
     face = loadTypeface("Ubuntu", fontData, TTF)
   renderer.setupBackend(window)
+  echo "Orbits display ",
+    window.logicalSize(),
+    " points at ",
+    figUiScale(),
+    "x, backing ",
+    window.backingSize(),
+    " pixels, text hinting ",
+    textHinting()
   var
     elapsed = 0'f32
     paused = false
