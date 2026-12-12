@@ -2124,6 +2124,33 @@ suite "fontutils":
       check image.width == reference.width
       check image.height == reference.height
 
+  test "Pixie glyph bitmaps preserve descenders beyond the line height at 3x":
+    let originalScale = figUiScale()
+    defer:
+      setFigUiScale(originalScale)
+    setFigUiScale(3)
+
+    # These glyphs extend below their fonts' 62 and 140 pixel line boxes.
+    for (name, text, size, inkBottom) in [
+      ("Ubuntu.ttf", "g", 18'f32, 63), ("HackNerdFont-Regular.ttf", "Ģ", 40'f32, 146)
+    ]:
+      let
+        face = loadTypeface(name, readFile(figDataDir() / name), TTF)
+        glyph = GlyphPosition(
+          rasterBackend: GlyphRasterBackend.Pixie,
+          fontId: face.fontWithSize(size).cacheFont(),
+          rune: text.runeAt(0),
+          rect: rect(0, 0, size, size * 2),
+        )
+      for lcd in [false, true]:
+        checkpoint name & " " & text & " lcd=" & $lcd
+        let image =
+          glyph.generateGlyph(lcdFiltering = lcd, force = true, upload = false)
+        require image != nil
+        let ink = image.opaqueBounds()
+        check image.height == inkBottom
+        check (ink.y + ink.h).int == inkBottom
+
   test "lcd coverage spreads one subpixel with the freetype 5-tap kernel":
     # One covered subpixel: the middle one of the third output pixel.
     var coverage = newImage(15, 1)
