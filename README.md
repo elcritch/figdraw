@@ -45,6 +45,47 @@ nimble install https://github.com/elcritch/figdraw
 
 **NOTE**: If you get errors you may need to install a newer version of Nimble or Atlas that support "features".
 
+### iOS Simulator
+
+On a Mac with Xcode, an installed iOS runtime, and an iPhone simulator,
+run these commands from the repository root.
+
+```sh
+atlas install --feature:siwin
+tools/ios-simulator.sh
+```
+
+The script builds [Orbits](examples/ios/orbits.nim) for the host CPU,
+signs the Simulator app locally, and launches it on a booted iPhone or
+the first available iPhone. Pass a Simulator UDID to choose a device, or
+`--build-only` to create `bin/ios-simulator/FigDraw.app` without launching.
+Set `DEVELOPER_DIR` to select a different Xcode installation.
+
+Tap the orbits or press Space to pause and resume. Tap the title to edit it,
+then press Return to finish. If Simulator uses the Mac keyboard, choose
+**I/O → Keyboard → Toggle Software Keyboard** to show the on-screen keys.
+
+On iOS, `figdraw/windowing` re-exports `siwin/platforms/uikit` for
+`runUIKitApp`, scene events and keyboard control.
+Orbits creates its window, renderer and event handlers in the scene
+connection callback, then returns to UIKit. Call `window.configureUiScale()`
+before layout and refresh the scale on resize. FigDraw lays out the scene
+in points and renders to the Metal layer at the display's pixel density.
+iOS defaults to Pixie text with font hinting off.
+Use `loadTypeface("system-ui")` for the UIKit Body face and
+`preferredBodyFontSize()` for its Dynamic Type size in points. The example
+checks the size while running and embeds a fallback font for devices where
+the system font file is unavailable. Pass a scene callback to
+`runUIKitApp(connect, sceneChanged)` and call `renderer.finishPendingFrames()`
+on `UIKitSceneEvent.didEnterBackground` while the display link is paused.
+
+To check the displayed frames, select a device with
+`xcrun simctl list devices available` and run the opt-in test.
+
+```sh
+FIGDRAW_IOS_SIMULATOR="your-simulator-udid" atlas-run tests ios_simulator
+```
+
 ### Install / Usage Notes
 
 **IMPORTANT**: to use features like windy, you'll want to add it to requires:
@@ -82,8 +123,7 @@ https://github.com/user-attachments/assets/aca4783c-86c6-4e52-9a16-0a8556ad1300
 ## Status
 
 This repo is still under development but the core support for SDF is running! 
-OpenGL backend is the only supported renderer right now
-(`src/figdraw/opengl/`). However there's some work toward supporting Vulkan.
+The iOS backend uses Metal. Desktop backends include Metal, Vulkan, and OpenGL.
 
 Future directions may include adding support for SDF textures for text rendering using Valve's SDF-text mapping technique. Other directions in that area would be supporting vector images rasterized to SDF textures as well. 
 
@@ -95,8 +135,8 @@ An experimental native dynamic-library build is available; see
 ## Requirements
 
 - Nim `>= 2.0.10` (ARC/ORC-based memory managers; required by `src/figdraw/common/rchannels.nim`)
-- OpenGL (desktop GL and GLES contexts are detected at runtime; emscripten uses
-  the GLES shader path)
+- A supported renderer. iOS requires Metal. OpenGL builds detect desktop GL
+  and GLES contexts at runtime, and Emscripten uses the GLES shader path.
 
 ## Using Library
 
@@ -1573,8 +1613,9 @@ blend glyphs with their mean coverage. Mask passes also use scalar coverage.
 LCD text suits low-resolution displays. On high-density displays grayscale
 text is usually as sharp without color fringes.
 
-With the `textBackendHarfnim` feature, glyph images are also hinted for their
-pixel size. `setTextHinting(TextHinting.Light)` (the default) fits glyphs
+With the `textBackendHarfnim` feature, glyph images can be hinted for their
+pixel size. The default is `TextHinting.None` on iOS and `TextHinting.Light`
+elsewhere. `setTextHinting(TextHinting.Light)` fits glyphs
 vertically. `setTextHinting(TextHinting.Full)` fits both axes and places
 fitted glyphs at whole device pixels. `setTextHinting(TextHinting.None)`
 turns hinting off. A font that declines hinting keeps its unhinted outline

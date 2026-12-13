@@ -64,7 +64,7 @@ proc resolvePlacedGlyph*(
       info.font.typeface.getAdvance(rune) * info.font.scale,
       vec2(0, 0),
       rune.isWhiteSpace,
-      TextHinting.Light,
+      defaultTextHinting,
       false,
     )
   else:

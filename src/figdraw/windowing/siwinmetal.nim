@@ -1,19 +1,21 @@
 import ../commons
 
 when (UseMetalBackend or UseVulkanBackend) and defined(macosx):
-  import darwin/app_kit/[nswindow, nsview]
   import darwin/core_graphics/cggeometry
-  import darwin/foundation/nsgeometry
   import darwin/objc/runtime
-  import metalx/[cametal, metal, view]
+  import metalx/[cametal, metal]
+  when not defined(ios):
+    import darwin/app_kit/[nswindow, nsview]
+    import darwin/foundation/nsgeometry
+    import metalx/view
 else:
-  {.error: "siwinmetal: macOS Metal only".}
+  {.error: "siwinmetal: Apple Metal only".}
 
 export cametal, metal
 
 type SiwinMetalLayerHandle* = object
-  ## Thin container around the host NSView + CAMetalLayer.
-  hostView*: NSView
+  when not defined(ios):
+    hostView*: NSView
   layer*: CAMetalLayer
 
 type CATransaction = ptr object of NSObject
@@ -39,23 +41,34 @@ proc setBackgroundColor(
   layer: CAMetalLayer, color: pointer
 ) {.objc: "setBackgroundColor:".}
 
-proc setContentsGravity(
-  layer: CAMetalLayer, gravity: NSString
-) {.objc: "setContentsGravity:".}
+when not defined(ios):
+  proc setContentsGravity(
+    layer: CAMetalLayer, gravity: NSString
+  ) {.objc: "setContentsGravity:".}
 
-proc setContentsScale(layer: CAMetalLayer, scale: CGFloat) {.objc: "setContentsScale:".}
-proc setLayerContentsPlacement(
-  view: NSView, placement: NSInteger
-) {.objc: "setLayerContentsPlacement:".}
+  proc setContentsScale(
+    layer: CAMetalLayer, scale: CGFloat
+  ) {.objc: "setContentsScale:".}
 
-proc createGenericRgbColor(
-  red, green, blue, alpha: CGFloat
-): pointer {.importc: "CGColorCreateGenericRGB".}
+  proc setLayerContentsPlacement(
+    view: NSView, placement: NSInteger
+  ) {.objc: "setLayerContentsPlacement:".}
+
+when defined(ios):
+  proc createRgbColor(
+    red, green, blue, alpha: CGFloat
+  ): pointer {.importc: "CGColorCreateSRGB".}
+
+else:
+  proc createRgbColor(
+    red, green, blue, alpha: CGFloat
+  ): pointer {.importc: "CGColorCreateGenericRGB".}
 
 proc releaseCgColor(color: pointer) {.importc: "CGColorRelease".}
 
-const LayerContentsPlacementTopLeft = 11.NSInteger
-var kCAGravityTopLeft {.importc.}: NSString
+when not defined(ios):
+  const LayerContentsPlacementTopLeft = 11.NSInteger
+  var kCAGravityTopLeft {.importc.}: NSString
 
 template withoutLayerActions(body: untyped) =
   CATransaction.begin()
@@ -75,20 +88,20 @@ proc updateDrawableSize(layer: CAMetalLayer, backingWidth, backingHeight: int32)
     height = safeDrawableDimension(backingHeight)
     current = layer.drawableSize()
   if current.width != width or current.height != height:
-    layer.setDrawableSize(NSSize(width: width, height: height))
+    layer.setDrawableSize(CGSize(width: width, height: height))
 
-proc backingScale(bounds: NSRect, backingWidth, backingHeight: int32): CGFloat =
-  if bounds.size.width > 0:
-    return safeDrawableDimension(backingWidth) / bounds.size.width
-  if bounds.size.height > 0:
-    return safeDrawableDimension(backingHeight) / bounds.size.height
-  1.0
+when not defined(ios):
+  proc backingScale(bounds: NSRect, backingWidth, backingHeight: int32): CGFloat =
+    if bounds.size.width > 0:
+      return safeDrawableDimension(backingWidth) / bounds.size.width
+    if bounds.size.height > 0:
+      return safeDrawableDimension(backingHeight) / bounds.size.height
+    1.0
 
 proc setResizeBackgroundColor*(
     handle: SiwinMetalLayerHandle, red, green, blue, alpha: float32
 ) =
-  let color =
-    createGenericRgbColor(red.CGFloat, green.CGFloat, blue.CGFloat, alpha.CGFloat)
+  let color = createRgbColor(red.CGFloat, green.CGFloat, blue.CGFloat, alpha.CGFloat)
   if color.isNil:
     return
   try:
@@ -104,32 +117,42 @@ proc attachMetalLayerToWindowPtr*(
     pixelFormat: MTLPixelFormat = MTLPixelFormatBGRA8Unorm,
     presentsWithTransaction = false,
 ): SiwinMetalLayerHandle =
-  let window = cast[NSWindow](windowPtr)
-  result.hostView = attachMetalHostView(window)
-  result.layer = CAMetalLayer.alloc().init()
+  when defined(ios):
+    # UIKit owns the view's backing layer and controls its frame and scale.
+    result.layer = cast[CAMetalLayer](windowPtr)
+    if result.layer.isNil:
+      raise newException(ValueError, "UIKit scene has no Metal layer")
+  else:
+    let window = cast[NSWindow](windowPtr)
+    result.hostView = attachMetalHostView(window)
+    result.layer = CAMetalLayer.alloc().init()
   result.layer.setDevice(device)
   result.layer.setPixelFormat(pixelFormat)
   result.layer.setOpaque(true)
   result.layer.setPresentsWithTransaction(presentsWithTransaction)
-  result.hostView.setLayer(result.layer)
-  result.hostView.setLayerContentsPlacement(LayerContentsPlacementTopLeft)
-  withoutLayerActions:
-    let bounds = result.hostView.bounds()
-    # Keep the last complete frame pixel-sized while the view grows. Core
-    # Animation otherwise stretches it to the new bounds until the next present.
-    result.layer.setContentsGravity(kCAGravityTopLeft)
-    result.layer.setFrame(bounds)
-    result.layer.setContentsScale(backingScale(bounds, backingWidth, backingHeight))
+  when defined(ios):
     result.layer.updateDrawableSize(backingWidth, backingHeight)
+  else:
+    result.hostView.setLayer(result.layer)
+    result.hostView.setLayerContentsPlacement(LayerContentsPlacementTopLeft)
+    withoutLayerActions:
+      let bounds = result.hostView.bounds()
+      # Keep the last complete frame pixel-sized while the view grows. Core
+      # Animation otherwise stretches it to the new bounds until the next present.
+      result.layer.setContentsGravity(kCAGravityTopLeft)
+      result.layer.setFrame(bounds)
+      result.layer.setContentsScale(backingScale(bounds, backingWidth, backingHeight))
+      result.layer.updateDrawableSize(backingWidth, backingHeight)
   result.setResizeBackgroundColor(1.0, 1.0, 1.0, 1.0)
 
 proc updateMetalLayer*(
     handle: SiwinMetalLayerHandle, backingWidth, backingHeight: int32
 ) =
   withoutLayerActions:
-    let bounds = handle.hostView.bounds()
-    handle.layer.setFrame(bounds)
-    handle.layer.setContentsScale(backingScale(bounds, backingWidth, backingHeight))
+    when not defined(ios):
+      let bounds = handle.hostView.bounds()
+      handle.layer.setFrame(bounds)
+      handle.layer.setContentsScale(backingScale(bounds, backingWidth, backingHeight))
     handle.layer.updateDrawableSize(backingWidth, backingHeight)
 
 proc setOpaque*(handle: SiwinMetalLayerHandle, opaque: bool) =

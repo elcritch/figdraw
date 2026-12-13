@@ -46,7 +46,7 @@ const figdrawTextBackend* {.strdefine.} =
     "harfbuzzy"
   elif defined(feature.figdraw.textBackendUirelays):
     "uirelays"
-  elif defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
+  elif defined(ios) or defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
     "pixie"
   else:
     "runtime"
@@ -143,11 +143,15 @@ proc selectTextBackend*(backend: TextBackendKind) =
   else:
     doAssert backend == currentTextBackend()
 
+const defaultTextHinting* =
+  when defined(ios): TextHinting.None
+  else: TextHinting.Light
+
 var textHintingMode: Atomic[TextHinting]
-textHintingMode.store(TextHinting.Light, moRelaxed)
+textHintingMode.store(defaultTextHinting, moRelaxed)
 
 proc textHinting*(): TextHinting =
-  ## Hinting used for new layouts, with `Light` as the default.
+  ## Hinting for new layouts. Defaults to `None` on iOS and `Light` elsewhere.
   textHintingMode.load(moRelaxed)
 
 proc setTextHinting*(hinting: TextHinting) =

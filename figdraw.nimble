@@ -24,7 +24,9 @@ requires "opengl"
 requires "vmath"
 
 when defined(macosx):
-  requires "https://github.com/elcritch/metalx >= 0.4.2 "
+  requires "gh:elcritch/metalx>= 0.4.4"
+elif defined(ios):
+  requires "gh:elcritch/metalx>= 0.4.4"
 when defined(linux) or defined(bsd) or defined(windows):
   requires "https://github.com/treeform/vk14#183cf440d6460d97c6b35d6346079d9982f8cd57"
 
@@ -54,14 +56,14 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Follow Siwin #68 until the synchronous resize changes are released.
+  # Includes Siwin #68 (synchronized resize) and #70 (UIKit).
   requires "gh:elcritch/siwin#cocoa-synchronous-resize-render"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
   requires "https://github.com/treeform/vk14#183cf440d6460d97c6b35d6346079d9982f8cd57"
 feature "metal":
-  requires "https://github.com/elcritch/metalx#head"
+  requires "gh:elcritch/metalx >= 0.4.4"
 feature "sharedlib":
   requires "nim >= 2.4.2"
   requires "gh:elcritch/binny >= 0.14.1"

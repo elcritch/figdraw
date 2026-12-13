@@ -5,6 +5,10 @@ import ../common/typefaceinfos
 import ./systemfonts_native
 import ./systemfonttypes
 
+when defined(ios):
+  from ./systemfonts_macos import preferredBodyFontSize
+  export preferredBodyFontSize
+
 export
   SystemTypefaceFile, SystemTypeface, SystemTypefaceInfo, SystemTypefaceQuery,
   initSystemTypefaceFile, initSystemTypeface
@@ -235,6 +239,12 @@ proc systemDefaultFontNames*(role = sfrSans): seq[string] =
       result = @["Cascadia Mono", "Consolas", "Courier New"]
     of sfrSans:
       result = @["Segoe UI", "Arial", "Tahoma", "Verdana"]
+  elif defined(ios):
+    case role
+    of sfrMono:
+      result = @["SFUIMono.ttf", "Courier New"]
+    of sfrSans:
+      result = @["system-ui", "Arial"]
   elif defined(macosx):
     case role
     of sfrMono:
@@ -258,6 +268,12 @@ proc systemFontDirs*(displayServer = detectDisplayServer()): seq[string] =
     dirs.addIfDir(getEnv("LOCALAPPDATA", "") / "Microsoft" / "Windows" / "Fonts")
     dirs.addIfDir(getEnv("APPDATA", "") / "Microsoft" / "Windows" / "Fonts")
     dirs.addIfDir(getEnv("WINDIR", r"C:\Windows") / "Fonts")
+  elif defined(ios):
+    # The simulator's /System/Library/Fonts can point at the Mac. Use the
+    # actual iOS font directory for filename lookups such as SFUIMono.ttf.
+    let body = findNativeSystemTypeface(["system-ui"]).match
+    if body.isSome:
+      dirs.addIfDir(body.get().file.path.parentDir)
   elif defined(macosx):
     dirs.addIfDir("~/Library/Fonts")
     dirs.addIfDir("/Library/Fonts")

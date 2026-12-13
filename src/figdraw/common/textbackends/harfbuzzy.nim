@@ -933,7 +933,7 @@ proc typesetPrepared(
       when figdrawTextBackend == "harfnim":
         textHinting()
       else:
-        TextHinting.Light
+        defaultTextHinting
   result = initGlyphArrangement(
     contentHash = contentHash,
     textLayout = FigTextLayout(

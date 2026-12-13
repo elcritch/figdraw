@@ -1,4 +1,4 @@
-import std/[math, os, strutils]
+import std/[os, strutils]
 import pkg/chroma
 import vmath
 
@@ -14,9 +14,16 @@ const UseSiwinOpenGL = not (UseMetalBackend or UseVulkanBackend)
 const NeedSiwinOpenGLContext = UseSiwinOpenGL or UseOpenGlFallback
 
 when defined(macosx):
-  import darwin/app_kit/[nscolor, nsview, nswindow]
-  import darwin/objc/runtime
-  import siwin/platforms/cocoa/window as siCocoaWindow
+  when defined(ios):
+    when not UseMetalBackend or UseOpenGlFallback:
+      {.error: "FigDraw on iOS requires Metal without OpenGL fallback".}
+    import siwin/windowMetal
+    import siwin/platforms/uikit as siUIKit
+  else:
+    import std/math
+    import darwin/app_kit/[nscolor, nsview, nswindow]
+    import darwin/objc/runtime
+    import siwin/platforms/cocoa/window as siCocoaWindow
   when UseMetalBackend or UseVulkanBackend:
     import ./siwinmetal as siwinmetal
   when UseMetalBackend:
@@ -65,7 +72,9 @@ when defined(linux) or defined(bsd):
     LayerSurfaceMargins* = siWaylandWindow.LayerSurfaceMargins
     LayerSurfaceConfig* = siWaylandWindow.LayerSurfaceConfig
 
-when defined(macosx):
+when defined(ios):
+  export siUIKit
+elif defined(macosx):
   export siCocoaWindow
 
 proc siwinBackendName*(): string =
@@ -138,7 +147,11 @@ proc newSiwinWindow*(
     let useOpenGlWindow =
       usesOpenGlWindowForVulkanFallback(defaultPreferedPlatform(), forceOpenGl)
   let window =
-    when defined(macosx):
+    when defined(ios):
+      newMetalWindow(
+        sharedSiwinGlobals(), size = size, title = title, transparent = transparent
+      )
+    elif defined(macosx):
       when UseVulkanBackend:
         if useOpenGlWindow:
           newOpenglWindowCocoa(
@@ -376,7 +389,7 @@ proc newSiwinPopupWindow*(
   siWindow.newPopupWindow(sharedSiwinGlobals(), parent, placement, transparent, grab)
 
 proc backingSize*(window: Window): IVec2 =
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     let contentView = cast[NSView](WindowCocoa(window).nativeViewHandle())
     let backing = contentView.convertRectToBacking(contentView.bounds())
     ivec2(
@@ -402,7 +415,9 @@ proc logicalSize*(window: Window): Vec2 =
   vec2(window.size)
 
 proc contentScale*(window: Window): float32 =
-  when defined(macosx):
+  when defined(ios):
+    window.uiScale()
+  elif defined(macosx):
     let contentView = cast[NSView](WindowCocoa(window).nativeViewHandle())
     let bounds = contentView.bounds()
     if bounds.size.width <= 0:
@@ -438,7 +453,7 @@ proc refreshUiScale*(window: Window, autoScale: bool) =
     setFigUiScale window.contentScale()
 
 proc presentNow*(window: Window) =
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     if window of WindowCocoaOpengl:
       let glWindow = WindowCocoaOpengl(window)
       if glWindow.openglPresentEnabled:
@@ -455,15 +470,14 @@ when (UseMetalBackend or UseVulkanBackend) and defined(macosx):
       pixelFormat: siwinmetal.MTLPixelFormat = siwinmetal.MTLPixelFormatBGRA8Unorm,
       presentsWithTransaction = false,
   ): MetalLayerHandle =
-    ## Attaches a CAMetalLayer to a siwin macOS window.
+    ## Use the backing layer of the UIKit view or add a Metal host to AppKit.
     let sz = window.backingSize()
+    when defined(ios):
+      let native = WindowUIKit(window).nativeMetalLayer()
+    else:
+      let native = WindowCocoa(window).nativeWindowHandle()
     result = siwinmetal.attachMetalLayerToWindowPtr(
-      WindowCocoa(window).nativeWindowHandle(),
-      sz.x,
-      sz.y,
-      device,
-      pixelFormat,
-      presentsWithTransaction,
+      native, sz.x, sz.y, device, pixelFormat, presentsWithTransaction
     )
 
   proc updateMetalLayer*(handle: MetalLayerHandle, window: Window) =
@@ -553,12 +567,11 @@ type
     when UseMetalBackend and defined(macosx):
       drawable: ObjcOwned[MTLDrawable]
 
-when defined(macosx):
+when defined(macosx) and not defined(ios):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
 
-proc presentsThroughMetalLayer(renderer: FigRenderer[SiwinRenderBackend]): bool =
-  ## Whether a CAMetalLayer, rather than the siwin window surface, shows frames.
-  when defined(macosx):
+  proc presentsThroughMetalLayer(renderer: FigRenderer[SiwinRenderBackend]): bool =
+    ## Whether a CAMetalLayer, rather than the siwin window surface, shows frames.
     if renderer.ctx.isNil:
       return false
     case renderer.backendKind()
@@ -570,8 +583,6 @@ proc presentsThroughMetalLayer(renderer: FigRenderer[SiwinRenderBackend]): bool 
         return not renderer.backendState.vulkanMetalLayer.layer.isNil
     of rbOpenGL, rbSoftware:
       discard
-  else:
-    discard renderer
 
 proc syncWindowSurfacePresentation(
     renderer: FigRenderer[SiwinRenderBackend], window: Window
@@ -579,7 +590,7 @@ proc syncWindowSurfacePresentation(
   ## Siwin flushes its OpenGL or software surface after each render. That
   ## surface is hidden beneath an active CAMetalLayer, so skip the platform-thread
   ## GL makeCurrent/flush (or bitmap present) until an OpenGL fallback needs it.
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     if window.isNil:
       return
     let enabled = not renderer.presentsThroughMetalLayer()
@@ -617,11 +628,12 @@ proc configureTransparentPresentation*(
   if window.isNil or not window.transparent:
     return
   when defined(macosx):
-    if window of WindowCocoa:
-      let nativeWindow = cast[NSWindow](WindowCocoa(window).nativeWindowHandle())
-      if not nativeWindow.isNil:
-        nativeWindow.setOpaque(false)
-        nativeWindow.setBackgroundColor(NSColor.clearColor())
+    when not defined(ios):
+      if window of WindowCocoa:
+        let nativeWindow = cast[NSWindow](WindowCocoa(window).nativeWindowHandle())
+        if not nativeWindow.isNil:
+          nativeWindow.setOpaque(false)
+          nativeWindow.setBackgroundColor(NSColor.clearColor())
     when UseMetalBackend:
       if not renderer.backendState.metalLayer.layer.isNil:
         renderer.backendState.metalLayer.setOpaque(false)

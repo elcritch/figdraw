@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Add iOS support through Siwin's UIKit window and Metal layer. iOS uses
+  Pixie text by default and starts with font hinting off. Run
+  `tools/ios-simulator.sh` to try the touch and keyboard example in Xcode Simulator.
+- Resolve the iOS `system-ui` face and Dynamic Type Body size through UIKit.
+  Filename lookups use the iOS font directory even in the Simulator.
+- Size Pixie glyph images in device pixels, including ink that extends below
+  the line height, without applying the display scale twice.
+- Finish pending Metal frames when the Orbits scene enters the background.
+  Use the MetalX clear-color fix for render targets on Apple platforms.
+
 ## 0.53.5
 
 - X11 resize frames can wait for Vulkan presentation before their window manager

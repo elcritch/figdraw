@@ -3,6 +3,13 @@ import std/unittest
 import figdraw/common/fonttypes
 
 suite "text backend information":
+  test "font hinting defaults to off on iOS and light elsewhere":
+    when defined(ios):
+      check textHinting() == TextHinting.None
+    else:
+      check textHinting() == TextHinting.Light
+    check ArrangedGlyph().hinting == textHinting()
+
   test "reports the selected text backend":
     when runtimeTextBackends:
       check textBackend() in ["pixie", "harfbuzzy"]

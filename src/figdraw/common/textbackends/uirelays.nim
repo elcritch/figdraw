@@ -298,6 +298,6 @@ proc resolvePlacedGlyph*(
   result.glyphFont = span.glyph
   result.glyphId = syntheticFontGlyphId(span.glyph.fontId, rune)
   result.skipsRaster = rune.breaksWord
-  result.hinting = TextHinting.Light
+  result.hinting = defaultTextHinting
   if not rune.isLayoutControl:
     result.advance = span.relay.relayTextWidth($rune).float32 / scale
