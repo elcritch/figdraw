@@ -18,6 +18,7 @@ when defined(macosx):
     when not UseMetalBackend or UseOpenGlFallback:
       {.error: "FigDraw on iOS requires Metal without OpenGL fallback".}
     import siwin/windowMetal
+    import siwin/platforms/uikit as siUIKit
   else:
     import std/math
     import darwin/app_kit/[nscolor, nsview, nswindow]
@@ -71,7 +72,9 @@ when defined(linux) or defined(bsd):
     LayerSurfaceMargins* = siWaylandWindow.LayerSurfaceMargins
     LayerSurfaceConfig* = siWaylandWindow.LayerSurfaceConfig
 
-when defined(macosx) and not defined(ios):
+when defined(ios):
+  export siUIKit
+elif defined(macosx):
   export siCocoaWindow
 
 proc siwinBackendName*(): string =

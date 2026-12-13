@@ -65,12 +65,14 @@ Tap the orbits or press Space to pause and resume. Tap the title to edit it,
 then press Return to finish. If Simulator uses the Mac keyboard, choose
 **I/O → Keyboard → Toggle Software Keyboard** to show the on-screen keys.
 
-The app uses Siwin's single-scene `runUIKitApp` callback. Set up the
-window, renderer and event handlers in that callback, then return to
-UIKit. Call `window.configureUiScale()` before layout and refresh the scale on
-resize. FigDraw lays out the scene in points and renders to the Metal layer
-at the display's pixel density. iOS defaults to Pixie text with font hinting
-off. Use `loadTypeface("system-ui")` for the UIKit Body face and
+On iOS, `figdraw/windowing` re-exports `siwin/platforms/uikit` for
+`runUIKitApp`, scene events and keyboard control.
+Orbits creates its window, renderer and event handlers in the scene
+connection callback, then returns to UIKit. Call `window.configureUiScale()`
+before layout and refresh the scale on resize. FigDraw lays out the scene
+in points and renders to the Metal layer at the display's pixel density.
+iOS defaults to Pixie text with font hinting off.
+Use `loadTypeface("system-ui")` for the UIKit Body face and
 `preferredBodyFontSize()` for its Dynamic Type size in points. The example
 checks the size while running and embeds a fallback font for devices where
 the system font file is unavailable. Pass a scene callback to
