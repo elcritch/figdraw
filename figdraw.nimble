@@ -57,7 +57,7 @@ feature "surfer":
   # TODO: Put this in surfer's manifest.
 feature "siwin":
   # Includes Siwin #68 (synchronized resize) and #70 (UIKit).
-  requires "gh:elcritch/siwin#ios-uikit"
+  requires "siwin#0c7eb5052daa71ce75c19d6eb3e7c14a644c99c9"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
