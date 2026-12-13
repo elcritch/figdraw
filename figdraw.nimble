@@ -24,9 +24,9 @@ requires "opengl"
 requires "vmath"
 
 when defined(macosx):
-  requires "gh:elcritch/metalx#fix/metal-clear-color"
+  requires "gh:elcritch/metalx>= 0.4.4"
 elif defined(ios):
-  requires "gh:elcritch/metalx#fix/metal-clear-color"
+  requires "gh:elcritch/metalx>= 0.4.4"
 when defined(linux) or defined(bsd) or defined(windows):
   requires "https://github.com/treeform/vk14#183cf440d6460d97c6b35d6346079d9982f8cd57"
 
