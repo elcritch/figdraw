@@ -42,7 +42,8 @@ jobs:
             renderer: vulkan
             nimflags: '-d:figdraw.opengl=off -d:figdraw.vulkan=on -d:figdraw.vulkanValidation'
             force_opengl: '0'
-          - os: macos-15
+          # Use Intel for PRs while hosted Apple silicon runners are at capacity.
+          - os: &macos_runner ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
             display: none
             renderer: native
             nimflags: ''
@@ -408,8 +409,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            platform: macos-arm64
+          - os: *macos_runner
+            platform: ${{ github.event_name == 'pull_request' && 'macos-x64' || 'macos-arm64' }}
             library: libfigdraw_native.dylib
           - os: ubuntu-24.04
             platform: linux-x64
