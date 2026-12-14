@@ -4,6 +4,8 @@
 
 ## 0.54.0
 
+- Use HarfNim by default in the native dynamic library and its Nim facade.
+  Building and running the library no longer requires system HarfBuzz or FriBidi.
 - Use upstream Siwin's `Frame` for threaded rendering and synchronized resize.
   Use `renderDelayedFrame` for a complete draw, or pass the delayed frame to
   `endFrame` in place of the old `ResizeCompletion`. See

@@ -50,7 +50,7 @@ jobs:
           - os: windows-2022
             display: none
             renderer: opengl
-            nimflags: '-d:figdraw.opengl=on -d:figdraw.vulkan=off --passC:-IC:/msys64/mingw64/include/harfbuzz -d:harfbuzzDynlib=libharfbuzz-0.dll -d:harfbuzzyFribidiDynlib=libfribidi-0.dll'
+            nimflags: '-d:figdraw.opengl=on -d:figdraw.vulkan=off'
             force_opengl: '1'
             require_graphics: '1'
             test_exclude: ''
@@ -58,7 +58,7 @@ jobs:
           - os: windows-2022
             display: none
             renderer: vulkan
-            nimflags: '-d:figdraw.opengl=off -d:figdraw.vulkan=on -d:figdraw.openglFallback=off --passC:-IC:/msys64/mingw64/include/harfbuzz -d:harfbuzzDynlib=libharfbuzz-0.dll -d:harfbuzzyFribidiDynlib=libfribidi-0.dll'
+            nimflags: '-d:figdraw.opengl=off -d:figdraw.vulkan=on -d:figdraw.openglFallback=off'
             force_opengl: '0'
             require_graphics: '0'
             test_exclude: 'tfigrender_oneframe_screenshot.nim,trender_3d_overlay.nim,trender_extras.nim,trender_image.nim,trender_image_msdf_invert.nim,trender_layers_clip.nim,trender_linear_gradient.nim,trender_rgb_boxes.nim,trender_rgb_boxes_sdf.nim,trender_rgb_boxes_sdf_siwin.nim,trender_text_invert.nim,tsiwin_rect_mask_vulkan.nim'
@@ -74,17 +74,10 @@ jobs:
         build-type: 'release-msvc'
         deployment-choice: '1'
 
-    - name: Install macOS text shaping dependencies
-      if: runner.os == 'macOS'
-      run: brew install pkg-config harfbuzz fribidi
-
-    - name: Install Windows text shaping dependencies
+    - &setup_mingw
+      name: Add MinGW to PATH
       if: runner.os == 'Windows'
-      run: |
-        C:/msys64/usr/bin/pacman.exe -S --noconfirm --needed \
-          mingw-w64-x86_64-harfbuzz \
-          mingw-w64-x86_64-fribidi
-        echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
+      run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
 
     - name: Install Windows software Vulkan (SwiftShader)
       if: runner.os == 'Windows' && matrix.renderer == 'vulkan'
@@ -193,11 +186,13 @@ jobs:
         ls -la /usr/share/vulkan/icd.d || true
         vulkaninfo --summary || true
 
-    - name: Install Atlas
+    - &install_atlas
+      name: Install Atlas
       if: runner.os != 'Windows'
       run: |
+        export ATLAS_INSTALL_DIR="$HOME/.local/bin"
         curl -fsSL https://raw.githubusercontent.com/nim-lang/atlas/HEAD/install.sh | bash -
-        echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
+        echo "$ATLAS_INSTALL_DIR" >> "$GITHUB_PATH"
 
     - &install_atlas_windows
       name: Install Atlas on Windows
@@ -231,7 +226,7 @@ jobs:
     - name: Install Deps
       # Cached checkouts can predate new tags or updates to branch-pinned deps.
       # The PDF-enabled cell includes tpdf and siwin_pdf in the existing test task.
-      run: atlas install --update -t:8 --features:windy,sdl2,siwin,harfbuzz,uirelays${{ matrix.pdf && ',pdf' || '' }}
+      run: atlas install --update -t:8 --features:windy,sdl2,siwin,uirelays${{ runner.os != 'Linux' && ',textBackendHarfnim' || '' }}${{ matrix.pdf && ',pdf' || '' }}
 
     # - name: Build Surfer Examples
     #   if: runner.os == 'Linux' && matrix.display == 'wayland'
@@ -307,9 +302,9 @@ jobs:
       if: runner.os == 'macOS' || (runner.os == 'Linux' && matrix.display == 'x11' && matrix.renderer == 'opengl') || (runner.os == 'Windows' && matrix.renderer == 'opengl')
       shell: bash
       run: |
-        nim c -r -d:figdraw.expectHarfbuzzMissing \
+        nim c -r -d:figdrawTextBackend=runtime -d:figdraw.expectHarfbuzzMissing \
           -d:harfbuzzDynlib=figdraw-missing-harfbuzz tests/ttext_backend_runtime.nim
-        nim c -r -d:figdraw.expectHarfbuzzMissing \
+        nim c -r -d:figdrawTextBackend=runtime -d:figdraw.expectHarfbuzzMissing \
           -d:harfbuzzyFribidiDynlib=figdraw-missing-fribidi tests/ttext_backend_runtime.nim
 
     - name: Test software rendering build switches
@@ -323,9 +318,9 @@ jobs:
       run: nim check --backend:cpp -d:figdrawTextBackend=harfbuzzy tests/tfontutils.nim
 
     - name: Test static HarfBuzz shaping and rasterization
-      if: runner.os == 'macOS'
+      if: runner.os == 'Linux' && matrix.display == 'x11' && matrix.renderer == 'opengl'
       run: |
-        brew install cmake meson ninja
+        sudo apt-get install -y --no-install-recommends cmake meson ninja-build
         nim c -r -d:figdrawTextBackend=harfbuzzy -d:harfbuzzyStatic \
           -d:harfbuzzDynlib=figdraw-missing-harfbuzz \
           -d:harfbuzzSubsetDynlib=figdraw-missing-subset \
@@ -344,10 +339,7 @@ jobs:
         LIBGL_ALWAYS_SOFTWARE: '1'
         VK_ICD_FILENAMES: ${{ matrix.vulkan_icd }}
         VK_DRIVER_FILES: ${{ matrix.vulkan_icd }}
-      run: |
-        read -r -a nim_flags <<< "$NIMFLAGS"
-        nim test
-        nim r "${nim_flags[@]}" -d:figdrawTextBackend=harfbuzzy tests/tfontutils.nim
+      run: nim test
 
     - name: Test native UIRelays text
       if: runner.os == 'Windows'
@@ -355,7 +347,7 @@ jobs:
         NIMFLAGS: ${{ matrix.nimflags }}
       run: |
         read -r -a nim_flags <<< "$NIMFLAGS"
-        nim r "${nim_flags[@]}" -d:figdrawTextBackend=uirelays -d:harfbuzzDynlib=figdraw-missing-harfbuzz -d:harfbuzzyFribidiDynlib=figdraw-missing-fribidi tests/tuirelays_text.nim
+        nim r "${nim_flags[@]}" -d:figdrawTextBackend=uirelays tests/tuirelays_text.nim
         nim r "${nim_flags[@]}" -d:figdrawTextBackend=uirelays tests/ttext_backend_info.nim
 
     - name: Run Windows Vulkan graphics tests
@@ -437,24 +429,11 @@ jobs:
           libgl1-mesa-dev \
           libgles2-mesa-dev \
           libegl1-mesa-dev \
-          libvulkan-dev libharfbuzz-dev libfribidi-dev
+          libvulkan-dev
 
-    - name: Install macOS text shaping dependencies
-      if: runner.os == 'macOS'
-      run: brew install pkg-config harfbuzz fribidi
+    - *setup_mingw
 
-    - name: Install Windows native dependencies
-      if: runner.os == 'Windows'
-      run: |
-        C:/msys64/usr/bin/pacman.exe -S --noconfirm --needed \
-          mingw-w64-x86_64-harfbuzz mingw-w64-x86_64-fribidi
-        echo 'C:\msys64\mingw64\bin' >> "$GITHUB_PATH"
-
-    - name: Install Atlas
-      if: runner.os != 'Windows'
-      run: |
-        curl -fsSL https://raw.githubusercontent.com/nim-lang/atlas/HEAD/install.sh | bash -
-        echo "$HOME/.nimble/bin" >> "$GITHUB_PATH"
+    - *install_atlas
 
     - *install_atlas_windows
 

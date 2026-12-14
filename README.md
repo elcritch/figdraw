@@ -1667,6 +1667,13 @@ If the tools are missing, build them from `dist/nimony/src` in the Nim
 distribution and place them alongside `nim`. The `sharedlib` feature requires
 Binny 0.14.1 or later.
 
+The native library uses HarfNim by default for shaping, bidirectional text,
+and glyph rasterization. Atlas installs HarfNim with `sharedlib`. No system
+HarfBuzz or FriBidi installation is needed. To choose another backend, pass
+the same `-d:figdrawTextBackend=...` to the library build and its consumers.
+For example, `nim -d:figdrawTextBackend=runtime build_dynlib` restores runtime
+selection between HarfBuzz and Pixie.
+
 Install the dependencies with Atlas, stage the library and bindings in `bin/`,
 and run a Siwin example from the project root:
 

@@ -67,6 +67,7 @@ feature "metal":
 feature "sharedlib":
   requires "nim >= 2.4.2"
   requires "gh:elcritch/binny >= 0.14.1"
+  requires "gh:nimbase/harfnim >= 0.3.6"
 
 when defined(feature.figdraw.sharedlib):
   import std/os

@@ -46,6 +46,9 @@ const figdrawTextBackend* {.strdefine.} =
     "harfbuzzy"
   elif defined(feature.figdraw.textBackendUirelays):
     "uirelays"
+  elif defined(useNativeDynlib) or
+    (defined(feature.figdraw.sharedlib) and defined(binnyNativeDynlibProducer)):
+    "harfnim"
   elif defined(ios) or defined(harfbuzzyStatic) or defined(features.harfbuzzy.static):
     "pixie"
   else:
