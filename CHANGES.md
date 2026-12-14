@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On macOS, use `renderDelayedFrame` to complete Siwin's delayed frame token
+  from a dedicated render thread after Metal finishes the frame. The Siwin
+  dependency follows PR #71 for frame tokens. Its branch predates the
+  AppKit live-resize API from Siwin PR #68.
 - Add iOS support through Siwin's UIKit window and Metal layer. iOS uses
   Pixie text by default and starts with font hinting off. Run
   `tools/ios-simulator.sh` to try the touch and keyboard example in Xcode Simulator.

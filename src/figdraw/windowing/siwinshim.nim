@@ -27,7 +27,6 @@ when defined(macosx):
   when UseMetalBackend or UseVulkanBackend:
     import ./siwinmetal as siwinmetal
   when UseMetalBackend:
-    import std/isolation
     import metalx/objc_owned
 when defined(linux) or defined(bsd):
   import siwin/platforms/x11/window as siX11Window
@@ -1126,42 +1125,6 @@ proc endFrame*(renderer: FigRenderer[SiwinRenderBackend]) =
   else:
     discard
 
-when UseMetalBackend and defined(macosx):
-  type MetalResizeFrame = object
-    layer: ObjcOwned[siwinmetal.CAMetalLayer]
-    frame: SiwinDeferredPresent
-
-  proc `=destroy`(value: var MetalResizeFrame) {.gcsafe, raises: [].} =
-    # These destructors only call the Objective-C runtime to release retains.
-    {.cast(gcsafe), cast(raises: []).}:
-      `=destroy`(value.frame.drawable)
-      `=destroy`(value.layer)
-
-  proc presentResizeFrame(value: var MetalResizeFrame) {.nimcall.} =
-    MetalLayerHandle(layer: value.layer.borrow()).presentWithTransaction(
-      value.frame.drawable.borrow()
-    )
-
-proc endFrame*(
-    renderer: FigRenderer[SiwinRenderBackend], completion: ResizeCompletion
-): bool {.discardable.} =
-  ## Finishes a frame prepared with `synchronizeNextPresent` and signals
-  ## Siwin's resize completion. On Metal, Siwin presents the returned drawable
-  ## on the window thread while finishing the resize transaction. Returns false
-  ## if the resize ended before Siwin could accept the frame.
-  renderer.endFrame()
-  if completion.isNil:
-    return true
-  when UseMetalBackend and defined(macosx):
-    let frame = renderer.takeDeferredPresent()
-    if not frame.isEmpty():
-      let payload = MetalResizeFrame(
-        layer: fromBorrowed(renderer.backendState.metalLayer.layer), frame: frame
-      )
-      return
-        completion.complete(newResizePresentation(isolate(payload), presentResizeFrame))
-  completion.complete()
-
 proc renderFrameImpl[Input: RenderInput](
     renderer: FigRenderer[SiwinRenderBackend],
     nodes: var Input,
@@ -1231,3 +1194,26 @@ proc renderFrame*(
     clearColor: Color = whiteColor,
 ) =
   renderer.renderFrameImpl(nodes, frameSize, clearMain, clearColor)
+
+when defined(macosx) and not defined(ios):
+  proc renderDelayedFrame*[Input: RenderInput](
+      renderer: FigRenderer[SiwinRenderBackend],
+      frame: Frame,
+      nodes: var Input,
+      frameSize: Vec2,
+      clearMain = true,
+      clearColor: Color = whiteColor,
+  ) =
+    ## Runs a full frame on the renderer's owning thread and completes Siwin's
+    ## presentation gate. Call `frame.delay()` in `onRender` before handing
+    ## the token and captured frame size to this thread.
+    defer:
+      frame.cancel()
+    if frameSize.x <= 0 or frameSize.y <= 0:
+      return
+    renderer.beginFrame()
+    renderer.renderFrameImpl(nodes, frameSize, clearMain, clearColor)
+    renderer.endFrame()
+    if renderer.backendKind() == rbMetal:
+      renderer.finishPendingFrames()
+    frame.finish()

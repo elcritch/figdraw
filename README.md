@@ -1750,6 +1750,22 @@ The same switch is supported by `siwin_cell_grid.nim`,
 - Rendering is structured so that preparing render lists/trees can be done off-thread.
 - GPU resource submission (OpenGL calls) must happen on the GL thread; the backend enforces this separation.
 
+On macOS, call `event.frame.delay()` in Siwin's `onRender`
+before sending the frame token and captured logical size to your render thread.
+On the render thread, call `renderer.renderDelayedFrame(frame, nodes, size)`.
+It runs the full FigDraw frame, waits for Metal drawing to finish, and signals
+Siwin. It cancels the token on a rendering error or empty size. If your queue
+replaces a pending job, cancel that job's token when dropping it. Keep the
+renderer and scene on the render thread and use the same GC-safety boundary
+as for `renderFrame()`.
+
+The Siwin feature follows Siwin's delayed-frame branch. Metal submits its
+own drawable as usual. The AppKit live-resize callback API
+(`rendersResizeSynchronously` and `deferResizeCompletion()`) comes from
+Siwin's separate live-resize branch.
+[Siwin delayed frames](https://github.com/levovix0/siwin/pull/71)
+[Siwin live-resize rendering](https://github.com/levovix0/siwin/pull/68)
+
 ### Optional CBOR scene interchange
 
 See [CBOR scene interchange](docs/cbor.md) for the opt-in versioned protocol, resource resolvers, and supported scene values.

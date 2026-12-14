@@ -48,6 +48,73 @@ method beginFrame(
   discard clearMainColor
   raise newException(ValueError, "preferred backend failed")
 
+when defined(macosx) and not defined(ios):
+  when UseMetalBackend:
+    import figdraw/metal/metal_context as metalContext
+    import figdraw/renderfragments
+
+    proc renderOnWorker(frame: Frame) {.thread.} =
+      # The worker owns both the renderer and scene, as with ordinary renderFrame.
+      {.cast(gcsafe).}:
+        let renderer = newFigRenderer(
+          metalContext.newContext(atlasSize = 192),
+          SiwinRenderBackend(dedicatedRender: true),
+        )
+        var fragments = newRenderFragments()
+        renderer.renderDelayedFrame(frame, fragments, vec2(64, 64))
+
+  suite "macOS Siwin frame completion":
+    when UseMetalBackend:
+      test "Cocoa's render callback hands a frame to the Metal worker":
+        let window = sharedSiwinGlobals().newSoftwareRenderingWindow(
+            size = ivec2(64, 64), title = "FigDraw delayed frame test"
+          )
+        defer:
+          window.close()
+        var frame: Frame
+        var callbacks = 0
+        window.eventsHandler.onRender = proc(event: RenderEvent) =
+          inc callbacks
+          event.frame.delay()
+          frame = event.frame
+
+        window.firstStep(makeVisible = false)
+        window.redraw()
+        window.serviceWindow()
+        check callbacks == 1
+        check not window.takeReadyRenderFrame()
+
+        var worker: Thread[Frame]
+        createThread(worker, renderOnWorker, frame)
+        joinThread(worker)
+
+        check window.takeReadyRenderFrame()
+        check not window.takeReadyRenderFrame()
+
+    test "rendering failures and empty sizes cancel their frame tokens":
+      let
+        window = Window()
+        renderer = newFigRenderer(
+          FailingContext(kindValue: rbSoftware),
+          SiwinRenderBackend(dedicatedRender: true),
+        )
+      var renders = newRenders()
+
+      let failed = window.newRenderEvent()
+      failed.frame.delay()
+      window.sealRenderFrame()
+      expect ValueError:
+        renderer.renderDelayedFrame(failed.frame, renders, vec2(64, 64))
+      failed.frame.finish()
+      check not window.takeReadyRenderFrame()
+
+      let empty = window.newRenderEvent()
+      empty.frame.delay()
+      window.sealRenderFrame()
+      renderer.renderDelayedFrame(empty.frame, renders, vec2(0, 64))
+      empty.frame.finish()
+      check not window.takeReadyRenderFrame()
+
 suite "siwin dedicated rendering":
   test "finishing submitted frames delegates to the active backend":
     let context = FailingContext()
