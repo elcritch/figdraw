@@ -56,7 +56,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  requires "gh:levovix0/siwin#master"
+  # Upstream Siwin #72 added threaded frames and native resize coordination.
+  requires "gh:levovix0/siwin#97d8845888f962609f04a7ca840d2e9d2349cb47"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
