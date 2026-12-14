@@ -76,6 +76,19 @@ when defined(macosx) and UseMetalBackend and UseOpenGlFallback:
     raise newException(ValueError, "Metal frame failed")
 
 suite "siwin resize presentation":
+  when defined(macosx) and UseMetalBackend and UseOpenGlFallback:
+    test "offscreen Metal failure without a current OpenGL context":
+      NSOpenGLContext.clearCurrentContext()
+      let context = FailingMetalContext()
+      let renderer = newFigRenderer(context)
+      var renders = newRenders()
+      try:
+        renderer.renderFrame(renders, vec2(64, 64))
+        fail()
+      except ValueError as exc:
+        check exc.msg == "Metal frame failed. OpenGL fallback needs a current context"
+      check renderer.ctx == context
+
   test "keeps the last Metal frame unscaled and fills exposed space":
     when defined(macosx) and (UseMetalBackend or UseVulkanBackend):
       let

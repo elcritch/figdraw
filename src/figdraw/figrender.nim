@@ -221,6 +221,11 @@ proc forceOpenGlByEnv*[BackendState](renderer: FigRenderer[BackendState]): bool 
     false
 
 when UseOpenGlFallback and (UseMetalBackend or UseVulkanBackend):
+  when defined(macosx) and not defined(ios):
+    proc CGLGetCurrentContext(): pointer {.
+      importc, dynlib: "/System/Library/Frameworks/OpenGL.framework/OpenGL"
+    .}
+
   proc logOpenGlFallback(reason: string) =
     warn "Preferred backend failed, falling back to OpenGL at runtime",
       preferredBackend = backendName(PreferredBackendKind), backendError = reason
@@ -228,10 +233,16 @@ when UseOpenGlFallback and (UseMetalBackend or UseVulkanBackend):
   proc useOpenGlFallback*[BackendState](
       renderer: FigRenderer[BackendState], reason: string
   ) =
-    logOpenGlFallback(reason)
     let alreadyOpenGl = not renderer.ctx.isNil and renderer.ctx.kind() == rbOpenGL
     if alreadyOpenGl:
       return
+    when defined(macosx) and not defined(ios):
+      # Offscreen rendering can fail before a window has initialized OpenGL.
+      if CGLGetCurrentContext().isNil:
+        raise newException(
+          ValueError, reason & ". OpenGL fallback needs a current context"
+        )
+    logOpenGlFallback(reason)
     try:
       renderer.ctx = opengl_context.newContext(
         atlasSize = renderer.fallbackAtlasSize,
