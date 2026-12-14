@@ -1,4 +1,4 @@
-version = "0.53.5"
+version = "0.54.0"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -56,8 +56,8 @@ feature "surfer":
   requires "xkb#b4d50f4cccad1cd9e39d2f5a5e1fef2710edcc31"
   # TODO: Put this in surfer's manifest.
 feature "siwin":
-  # Includes Siwin #68 (synchronized resize) and #70 (UIKit).
-  requires "gh:elcritch/siwin#cocoa-synchronous-resize-render"
+  # Upstream Siwin #72 added threaded frames and native resize coordination.
+  requires "gh:levovix0/siwin#97d8845888f962609f04a7ca840d2e9d2349cb47"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
@@ -67,6 +67,7 @@ feature "metal":
 feature "sharedlib":
   requires "nim >= 2.4.2"
   requires "gh:elcritch/binny >= 0.14.1"
+  requires "gh:nimbase/harfnim >= 0.3.6"
 
 when defined(feature.figdraw.sharedlib):
   import std/os

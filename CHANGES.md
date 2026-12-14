@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.54.0
+
+- Use HarfNim by default in the native dynamic library and its Nim facade.
+  Building and running the library no longer requires system HarfBuzz or FriBidi.
+- Use upstream Siwin's `Frame` for threaded rendering and synchronized resize.
+  Use `renderDelayedFrame` for a complete draw, or pass the delayed frame to
+  `endFrame` in place of the old `ResizeCompletion`. See
+  [the resize example](examples/siwin_threaded_resize.nim).
 - Add iOS support through Siwin's UIKit window and Metal layer. iOS uses
   Pixie text by default and starts with font hinting off. Run
   `tools/ios-simulator.sh` to try the touch and keyboard example in Xcode Simulator.

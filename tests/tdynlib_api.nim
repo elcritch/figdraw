@@ -361,7 +361,11 @@ suite "native dynlib API":
       check source.byteOffsetForRune(1) == 2
       check source.runeIndexAtOrBeforeByte(2) == 1
       check cast[pointer](arrangement.sourceRunes) == cast[pointer](source)
-      check arrangement.arrangedGlyphs.len == 2
+      require arrangement.arrangedGlyphs.len == 2
+      when figdrawTextBackend == "harfnim":
+        check "harfnim-shaping" in textBackendFeatures()
+        for glyph in arrangement.arrangedGlyphs:
+          check glyph.rasterBackend == GlyphRasterBackend.Harfnim
 
     test "uses direct UTF-8 constructors with shared Rune and sink string arguments":
       let

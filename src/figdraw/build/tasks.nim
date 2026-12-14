@@ -79,6 +79,9 @@ when defined(feature.figdraw.sharedlib):
 
   nativeBuild.nimArgs =
     @["--mm:arc", "-d:useMalloc", "-d:release", "--path:" & (figdrawProjectDir / "src")]
+  let textBackend = requestedDefine("figdrawTextBackend")
+  if textBackend.found:
+    nativeBuild.nimArgs.add("-d:figdrawTextBackend=" & textBackend.value)
   # Preserve the active compiler's package resolution in Binny's nested builds.
   for searchPath in querySettingSeq(MultipleValueSetting.searchPaths):
     let pathArgument = "--path:" & searchPath

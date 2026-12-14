@@ -4353,9 +4353,9 @@ when HasVulkanDmabuf:
     ctx.takeDmabufFrame()
 
 when defined(linux) or defined(bsd):
-  proc waitForNextX11Present*(ctx: VulkanContext) =
+  proc waitForNextX11Present*(ctx: VulkanContext, enabled = true) =
     ## Synchronizes the next X11 frame with a pending window-manager resize.
-    ctx.waitForNextPresent = ctx.presentTargetKind == presentTargetXlib
+    ctx.waitForNextPresent = enabled and ctx.presentTargetKind == presentTargetXlib
 
 method endFrame*(ctx: VulkanContext) =
   assert ctx.frameBegun == true, "ctx.beginFrame was not called first."

@@ -45,6 +45,39 @@ nimble install https://github.com/elcritch/figdraw
 
 **NOTE**: If you get errors you may need to install a newer version of Nimble or Atlas that support "features".
 
+### Threaded rendering with Siwin
+
+Run the [resize example](examples/siwin_threaded_resize.nim) with Metal on macOS.
+Drag a corner to reveal more of the fixed grid. The colored border should follow
+the window. Add a worker delay to see how slow frames affect the resize.
+
+```sh
+atlas install --features:siwin
+nim r examples/siwin_threaded_resize.nim
+FRAME_DELAY_MS=25 nim r examples/siwin_threaded_resize.nim --sweep
+```
+
+For Vulkan through Homebrew's MoltenVK, install the Vulkan feature too.
+
+```sh
+atlas install --features:siwin,vulkan
+nim r -d:figdraw.vulkan=on -d:figdraw.moltenvkBrew examples/siwin_threaded_resize.nim --sweep
+```
+
+Set `window.rendersResizeSynchronously = true` to coordinate resize frames.
+In `onRender`, update the presentation target and call `event.frame.delay()`
+before sending the frame and logical size to the render thread. Keep the
+window on its own thread. The worker calls
+`renderer.renderDelayedFrame(frame, nodes, size)` for both ordinary draws and
+resizes. Cancel any job you replace before drawing.
+
+Ordinary draws leave the window thread free. During a synchronized resize,
+Siwin waits up to one second for the worker. On macOS, FigDraw returns the
+Metal drawable for presentation in AppKit's resize transaction. Vulkan manages
+its own presentation. On X11, FigDraw waits for the Vulkan present or the
+render fence before Siwin acknowledges the resize. The example counts replies
+accepted by Siwin. It cannot measure when pixels reach the display.
+
 ### iOS Simulator
 
 On a Mac with Xcode, an installed iOS runtime, and an iPhone simulator,
@@ -1633,6 +1666,13 @@ includes the compiler sources and the matching `nifler` and `nifmake` tools.
 If the tools are missing, build them from `dist/nimony/src` in the Nim
 distribution and place them alongside `nim`. The `sharedlib` feature requires
 Binny 0.14.1 or later.
+
+The native library uses HarfNim by default for shaping, bidirectional text,
+and glyph rasterization. Atlas installs HarfNim with `sharedlib`. No system
+HarfBuzz or FriBidi installation is needed. To choose another backend, pass
+the same `-d:figdrawTextBackend=...` to the library build and its consumers.
+For example, `nim -d:figdrawTextBackend=runtime build_dynlib` restores runtime
+selection between HarfBuzz and Pixie.
 
 Install the dependencies with Atlas, stage the library and bindings in `bin/`,
 and run a Siwin example from the project root:
