@@ -1143,24 +1143,22 @@ when UseMetalBackend and defined(macosx):
     )
 
 proc endFrame*(
-    renderer: FigRenderer[SiwinRenderBackend], completion: ResizeCompletion
+    renderer: FigRenderer[SiwinRenderBackend], frame: Frame
 ): bool {.discardable.} =
-  ## Finishes a frame prepared with `synchronizeNextPresent` and signals
-  ## Siwin's resize completion. On Metal, Siwin presents the returned drawable
-  ## on the window thread while finishing the resize transaction. Returns false
-  ## if the resize ended before Siwin could accept the frame.
+  ## Finish a delayed Siwin frame. For a resize, call `synchronizeNextPresent`
+  ## before drawing. Siwin accepts at most one reply for the current frame.
   renderer.endFrame()
-  if completion.isNil:
-    return true
   when UseMetalBackend and defined(macosx):
-    let frame = renderer.takeDeferredPresent()
-    if not frame.isEmpty():
+    if frame.renderingResize and renderer.backendKind() == rbMetal:
+      let present = renderer.takeDeferredPresent()
+      if present.isEmpty():
+        frame.cancel()
+        return false
       let payload = MetalResizeFrame(
-        layer: fromBorrowed(renderer.backendState.metalLayer.layer), frame: frame
+        layer: fromBorrowed(renderer.backendState.metalLayer.layer), frame: present
       )
-      return
-        completion.complete(newResizePresentation(isolate(payload), presentResizeFrame))
-  completion.complete()
+      return frame.finish(newFramePresentation(isolate(payload), presentResizeFrame))
+  frame.finish()
 
 proc renderFrameImpl[Input: RenderInput](
     renderer: FigRenderer[SiwinRenderBackend],
@@ -1231,3 +1229,35 @@ proc renderFrame*(
     clearColor: Color = whiteColor,
 ) =
   renderer.renderFrameImpl(nodes, frameSize, clearMain, clearColor)
+
+proc renderDelayedFrame*[Input: RenderInput](
+    renderer: FigRenderer[SiwinRenderBackend],
+    frame: Frame,
+    nodes: var Input,
+    frameSize: Vec2,
+    clearMain = true,
+    clearColor: Color = whiteColor,
+): bool {.discardable.} =
+  ## Draw on the renderer's owning thread. Call `event.frame.delay()` before
+  ## sending the frame and logical size to that thread. Returns whether Siwin
+  ## accepted completion. A failed or empty draw releases a waiting resize.
+  if frameSize.x <= 0 or frameSize.y <= 0:
+    frame.cancel()
+    return false
+
+  try:
+    renderer.beginFrame()
+    if frame.renderingResize:
+      renderer.synchronizeNextPresent()
+    renderer.renderFrameImpl(nodes, frameSize, clearMain, clearColor)
+    result = renderer.endFrame(frame)
+  finally:
+    if not result:
+      frame.cancel()
+      if frame.renderingResize:
+        # A failed draw must not change how the next ordinary frame presents.
+        when UseMetalBackend and defined(macosx):
+          discard renderer.takeDeferredPresent()
+        when UseVulkanBackend and (defined(linux) or defined(bsd)):
+          if renderer.ctx of VulkanContext:
+            VulkanContext(renderer.ctx).waitForNextX11Present(false)
