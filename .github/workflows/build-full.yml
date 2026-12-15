@@ -42,8 +42,8 @@ jobs:
             renderer: vulkan
             nimflags: '-d:figdraw.opengl=off -d:figdraw.vulkan=on -d:figdraw.vulkanValidation'
             force_opengl: '0'
-          # Use Intel for PRs while hosted Apple silicon runners are at capacity.
-          - os: &macos_runner ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
+          # The rendering suite needs a Metal device, including on pull requests.
+          - os: macos-15
             display: none
             renderer: native
             nimflags: ''
@@ -401,7 +401,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: *macos_runner
+          # The library build and ABI tests can run on Intel without rendering.
+          - os: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
             platform: ${{ github.event_name == 'pull_request' && 'macos-x64' || 'macos-arm64' }}
             library: libfigdraw_native.dylib
           - os: ubuntu-24.04

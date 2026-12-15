@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fix Metal texture uploads and screenshot readback on Intel Macs. If Metal
+  fails on macOS and no OpenGL context is current, FigDraw reports an error
+  instead of calling OpenGL without a context.
+
 ## 0.54.0
 
 - Use HarfNim by default in the native dynamic library and its Nim facade.

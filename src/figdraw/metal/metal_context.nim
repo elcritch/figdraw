@@ -179,7 +179,23 @@ method hasImage*(ctx: MetalContext, key: Hash): bool =
 
 proc tryGetImageRect(ctx: MetalContext, imageId: Hash, rect: var Rect): bool
 
-proc mtlRegion2D(x, y, w, h: int): MTLRegion =
+# Metal takes MTLRegion by value. MetalX 0.4.4 lets Nim pass this large
+# object by pointer, which puts the texture arguments in the wrong places on x86_64.
+type TextureRegion {.bycopy.} = object
+  origin: MTLOrigin
+  size: MTLSize
+
+proc replaceRegion(
+  texture: MTLTexture, region: TextureRegion, mipmapLevel: NSUInteger,
+  bytes: pointer, bytesPerRow: NSUInteger,
+) {.objc: "replaceRegion:mipmapLevel:withBytes:bytesPerRow:".}
+
+proc getBytes(
+  texture: MTLTexture, bytes: pointer, bytesPerRow: NSUInteger,
+  region: TextureRegion, mipmapLevel: NSUInteger,
+) {.objc: "getBytes:bytesPerRow:fromRegion:mipmapLevel:".}
+
+proc mtlRegion2D(x, y, w, h: int): TextureRegion =
   result.origin = MTLOrigin(x: NSUInteger(x), y: NSUInteger(y), z: 0)
   result.size = MTLSize(width: NSUInteger(w), height: NSUInteger(h), depth: 1)
 
