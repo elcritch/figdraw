@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.54.1
 
 - On Metal, wrap a render in `renderer.ctx.withMetalDrawable(drawable)` to
   use a drawable supplied by `CAMetalDisplayLink`. This lets a shared renderer
