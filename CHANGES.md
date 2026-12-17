@@ -1,5 +1,16 @@
 # Changes
 
+## 0.55.0
+
+- On macOS 14 and iOS 17 or later, `newMetalDisplayLink` paces a Metal layer
+  with `CAMetalDisplayLink`. Its callback receives drawables to render with
+  `withMetalDrawable`, so a renderer serving several windows no longer blocks
+  in `nextDrawable` while one of them is covered. For a siwin window, create
+  the link from the renderer: `renderer.newMetalDisplayLink(callback)`.
+  Core Animation then forbids `nextDrawable` on that layer, so a frame
+  rendered without the link's drawable raises `UnpacedFrameError` instead
+  of aborting the process.
+
 ## 0.54.1
 
 - On Metal, wrap a render in `renderer.ctx.withMetalDrawable(drawable)` to

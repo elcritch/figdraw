@@ -826,6 +826,29 @@ proc updatePresentationTarget*(target: SiwinPresentationTarget, window: Window) 
     if not target.vulkanMetalLayer.layer.isNil and not window.isNil:
       target.vulkanMetalLayer.updateMetalLayer(window)
 
+when UseMetalBackend and defined(macosx):
+  proc newMetalDisplayLink*(
+      renderer: FigRenderer[SiwinRenderBackend],
+      callback: MetalDisplayLinkCallback,
+      paused = false,
+  ): MetalDisplayLink =
+    ## Create a display link for the renderer's Metal layer on the calling
+    ## thread. Every later frame must render inside
+    ## `renderer.ctx.withMetalDrawable(update.drawable)`; Core Animation
+    ## forbids the layer's `nextDrawable` from then on, so the renderer
+    ## rejects other frames with UnpacedFrameError. Returns nil unless the renderer
+    ## presents through a Metal layer on an OS that provides `CAMetalDisplayLink`.
+    if renderer.isNil or renderer.ctx.isNil or not metalDisplayLinkSupported():
+      return nil
+    let layer = renderer.backendState.metalLayer.layer
+    if layer.isNil or not renderer.ctx.requireSuppliedDrawables():
+      return nil
+    try:
+      result = newMetalDisplayLink(layer, callback, paused)
+    finally:
+      if result.isNil:
+        discard renderer.ctx.requireSuppliedDrawables(required = false)
+
 proc deferNextPresent*(renderer: FigRenderer[SiwinRenderBackend]) =
   ## Keeps the next frame for `takeDeferredPresent` instead of presenting it.
   ## Rendering returns once the GPU has finished that frame. Only Metal

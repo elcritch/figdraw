@@ -18,6 +18,10 @@ export DmabufDescriptor, sharedframes.sharedDescriptor, sharedframes.close
 when UseMetalBackend:
   import metalx/[cametal, metal, objc_owned]
 
+type UnpacedFrameError* = object of ValueError
+  ## A display link paces the presentation layer, so a frame must use a
+  ## drawable it supplied. Falling back to another backend cannot help.
+
 type RendererBackendKind* {.pure.} = enum
   rbOpenGL
   rbMetal
@@ -771,6 +775,16 @@ when UseMetalBackend:
     ## Returns the drawable kept by `deferNextPresent`, if any. Its frame has
     ## finished rendering, so the caller only needs to present it.
     discard
+
+  method requireSuppliedDrawables*(
+      impl: BackendContext, required = true
+  ): bool {.base.} =
+    ## Whether this backend renders frames from drawables supplied through
+    ## `withMetalDrawable`. If so, `required` decides whether every frame must.
+    ## Require them once a `CAMetalDisplayLink` paces the presentation layer:
+    ## Core Animation then forbids `nextDrawable`, and `beginFrame` raises
+    ## UnpacedFrameError instead.
+    discard required
 
 when UseVulkanBackend:
   method setPresentXlibTarget*(
