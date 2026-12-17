@@ -1,6 +1,10 @@
 # Changes
 
-## Unreleased
+## 0.54.1
+
+- On Metal, wrap a render in `renderer.ctx.withMetalDrawable(drawable)` to
+  use a drawable supplied by `CAMetalDisplayLink`. This lets a shared renderer
+  serve other windows while a covered window waits for a drawable.
 
 - Fix Metal texture uploads and screenshot readback on Intel Macs. If Metal
   fails on macOS and no OpenGL context is current, FigDraw reports an error

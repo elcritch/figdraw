@@ -91,6 +91,7 @@ type MetalContext* = ref object of figbackend.BackendContext # Metal objects
   # Optional presentation target.
   # Windowing code owns attaching/sizing this layer.
   presentLayer*: CAMetalLayer
+  suppliedDrawable: ObjcOwned[CAMetalDrawable]
   deferPresent: bool
   deferredDrawable: ObjcOwned[MTLDrawable]
 
@@ -2018,6 +2019,37 @@ method beginFrame*(
     clearMainColor = clearMainColor,
   )
 
+proc drawableLayer(drawable: CAMetalDrawable): CAMetalLayer {.objc: "layer".}
+
+proc supplyDrawable(ctx: BackendContext, drawable: CAMetalDrawable): MetalContext =
+  if not (ctx of MetalContext):
+    raise newException(ValueError, "Expected a Metal context")
+  result = MetalContext(ctx)
+  if drawable.isNil or result.presentLayer.isNil or
+      drawable.drawableLayer != result.presentLayer:
+    raise newException(ValueError, "Expected a drawable from the presentation layer")
+  if not result.suppliedDrawable.isNil:
+    raise newException(ValueError, "A drawable is already pending for this frame")
+  result.suppliedDrawable.resetBorrowed(drawable)
+
+proc clearSuppliedDrawable(ctx: MetalContext) =
+  ctx.suppliedDrawable.clear()
+
+template withMetalDrawable*(
+    ctx: BackendContext, drawable: CAMetalDrawable, body: untyped
+) =
+  ## Use a drawable supplied by e.g. CAMetalDisplayLink for the next endFrame
+  ## inside body. Call on the rendering thread with a drawable from the
+  ## current presentation layer. FigDraw retains it for that frame and
+  ## releases it even if body exits before rendering. Later frames acquire
+  ## their own drawables as usual. Invalid or overlapping inputs raise ValueError.
+  block:
+    let target = supplyDrawable(ctx, drawable)
+    try:
+      body
+    finally:
+      clearSuppliedDrawable(target)
+
 method endFrame*(ctx: MetalContext) =
   assert ctx.frameBegun == true, "ctx.beginFrame was not called first."
   assert ctx.opacityStack.len == 0, "Not all opacity groups have been ended."
@@ -2028,14 +2060,17 @@ method endFrame*(ctx: MetalContext) =
   ctx.flush()
   ctx.endEncoder()
 
+  let supplied = move ctx.suppliedDrawable
   var deferredDrawable: CAMetalDrawable
   if not ctx.presentLayer.isNil:
-    var drawable = ctx.presentLayer.nextDrawable()
-    if drawable.isNil and not ctx.lastCommitted.isNil:
-      # If we missed the drawable timeout, wait for the previous frame to
-      # finish and retry once to avoid presenting a cleared frame.
-      waitUntilCompleted(ctx.lastCommitted.borrow)
+    var drawable = supplied.borrow
+    if drawable.isNil:
       drawable = ctx.presentLayer.nextDrawable()
+      if drawable.isNil and not ctx.lastCommitted.isNil:
+        # If we missed the drawable timeout, wait for the previous frame to
+        # finish and retry once to avoid presenting a cleared frame.
+        waitUntilCompleted(ctx.lastCommitted.borrow)
+        drawable = ctx.presentLayer.nextDrawable()
     if not drawable.isNil:
       let pass = MTLRenderPassDescriptor.renderPassDescriptor()
       let att0 = objectAtIndexedSubscript(colorAttachments(pass), 0)
@@ -2132,6 +2167,8 @@ proc toScreen*(ctx: MetalContext, windowFrame: Vec2, v: Vec2): Vec2 =
 method setPresentLayer*(ctx: MetalContext, layer: CAMetalLayer) =
   ## Optional: set a CAMetalLayer to present the offscreen result into.
   ## The caller is responsible for attaching/sizing/configuring the layer.
+  if layer != ctx.presentLayer and not ctx.suppliedDrawable.isNil:
+    raise newException(ValueError, "Cannot change layers with a pending drawable")
   ctx.presentLayer = layer
 
 method deferNextPresent*(ctx: MetalContext) =
