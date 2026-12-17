@@ -9,6 +9,8 @@
 - Fix Metal texture uploads and screenshot readback on Intel Macs. If Metal
   fails on macOS and no OpenGL context is current, FigDraw reports an error
   instead of calling OpenGL without a context.
+- Use Sigils' channel in the Siwin shared-payloads example to fix a GC-safety
+  compile error on Nim 2.2.12.
 
 ## 0.54.0
 

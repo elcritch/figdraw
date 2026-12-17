@@ -11,8 +11,9 @@
 ## Environment: `SHARED_PAYLOADS_FRAMES=<n>` exits after n frames and prints
 ## stats; `SHARED_PAYLOADS_SHOT=<path>.png` saves a screenshot at frame 240.
 
-import std/[algorithm, atomics, math, monotimes, os, strformat, strutils, times]
-import threading/channels
+import
+  std/[algorithm, atomics, isolation, math, monotimes, os, strformat, strutils, times]
+import sigils/rchannels
 import pixie
 
 import figdraw
@@ -48,7 +49,6 @@ type
     sum: float64
 
 var
-  toWorker = newChan[Packet](elements = 4)
   checked: Atomic[int]
   mismatches: Atomic[int]
 
@@ -76,13 +76,12 @@ proc checksum(list: RenderList): float64 =
     else:
       result += node.screenBox.x + node.screenBox.y
 
-proc worker() {.thread.} =
+proc worker(channel: RChan[Packet]) {.thread.} =
   ## Checks each snapshot twice, holding the previous one across the next
   ## frame so both threads release shared payloads.
   var held: Packet
   while true:
-    var packet: Packet
-    toWorker.recv(packet)
+    var packet = channel.recv()
     if packet.frame < 0:
       break
     let before = packet.list.checksum()
@@ -206,7 +205,8 @@ when isMainModule:
     sceneNanos, renderNanos: seq[float]
     firstFrameAt, lastFrameAt: MonoTime
     appRunning = true
-    workerThread: Thread[void]
+    workerThread: Thread[RChan[Packet]]
+  let toWorker = newRChan[Packet](elements = 4)
 
   let background =
     tree.nodeCursor(0.ZLevel, tree.addRoot(0.ZLevel, Fig(kind: nkRectangle)))
@@ -217,7 +217,7 @@ when isMainModule:
       background, slot, cardContents(slot, cardBox(slot, size), payloads, 0)
     )
 
-  createThread(workerThread, worker)
+  createThread(workerThread, worker, toWorker)
 
   proc step() =
     let start = getMonoTime()
@@ -271,9 +271,10 @@ when isMainModule:
       )
       inc stats.reattaches
 
-    # Hand the frame to the worker, then keep editing our own copies.
-    let snapshot = tree.materialize()[0.ZLevel]
-    toWorker.send(Packet(list: snapshot, sum: snapshot.checksum(), frame: frame))
+    # Materialize an owned list with copy-on-write payloads, then move it to the worker.
+    var snapshot = tree.materialize()[0.ZLevel]
+    let sum = snapshot.checksum()
+    toWorker.send(isolate(Packet(list: move snapshot, sum: sum, frame: frame)))
     if payloads.payloadSum() != payloads.sum:
       inc stats.invariantFailures
 
