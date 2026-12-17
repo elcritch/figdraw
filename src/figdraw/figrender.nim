@@ -44,6 +44,9 @@ else:
   import ./opengl/glcontext
   export glutils
 
+when UseMetalBackend:
+  export withMetalDrawable
+
 const FastShadows {.booldefine: "figuro.fastShadows".}: bool = false
 
 type NoRendererBackendState* = object
