@@ -3,6 +3,7 @@ import std/[hashes, math, options, os, tables, tempfiles, unicode, unittest]
 from std/strutils import repeat
 
 import figdraw
+import thetos/box
 from figdraw/common/textbackends/common import calcMinMaxContent
 when figdrawTextBackend == "pixie":
   import figdraw/common/textbackends/pixie as pixieBackend
@@ -263,7 +264,7 @@ suite "fontutils":
       ),
     )
 
-    let owner = shareGlyphArrangement(layout)
+    var owner = shareGlyphArrangement(layout)
     check owner[].positions.len == 0
     check owner[].selectionRects.len == 0
     check owner[].sourceRunes.sameUtf8Runes(owner[].runes)
@@ -287,6 +288,8 @@ suite "fontutils":
     check glyphBytes == @[1, 5]
 
     layout.edit().arrangedGlyphs[1].pos.x = 999
+    check view.arrangedGlyph(0).pos.x == 10
+    owner.mget().edit().arrangedGlyphs[1].pos.x = 888
     check view.arrangedGlyph(0).pos.x == 10
     expect ValueError:
       discard owner.glyphArrangementView(0 .. 3)

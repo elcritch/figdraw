@@ -1,5 +1,6 @@
 import std/[isolation, unittest]
 import sigils/rchannels
+import thetos/box
 
 import figdraw/common/[fonttypes, transfer]
 import figdraw/fignodes
