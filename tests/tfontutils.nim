@@ -3,7 +3,6 @@ import std/[hashes, math, options, os, tables, tempfiles, unicode, unittest]
 from std/strutils import repeat
 
 import figdraw
-import threading/smartptrs
 from figdraw/common/textbackends/common import calcMinMaxContent
 when figdrawTextBackend == "pixie":
   import figdraw/common/textbackends/pixie as pixieBackend

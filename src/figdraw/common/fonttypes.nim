@@ -1,8 +1,8 @@
 import std/[hashes, isolation, unicode]
 import pkg/harfbuzzy/layout
 export layout
-import threading/smartptrs
 import thetos/box
+import constptrs
 import uimaths
 import filltypes
 import ./textbackends/state
@@ -14,6 +14,7 @@ export TextLcdLayout, textLcdLayout, setTextLcdLayout
 
 export uimaths
 export filltypes
+export constptrs
 
 import pkg/chroma
 export chroma

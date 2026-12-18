@@ -2,7 +2,6 @@
 
 import std/[tables, unicode]
 import pkg/vmath
-import threading/smartptrs
 import pkg/harfbuzzy/paragraph as sharedParagraph
 
 import ../fonttypes

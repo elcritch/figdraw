@@ -1,10 +1,11 @@
 ## FigDraw's shared registry of caller-supplied hyphenation patterns.
 
 import std/[isolation, locks, os, strutils, tables]
-import threading/smartptrs
 import pkg/harfbuzzy/hyphenation as patternsModule
+import ./constptrs
 
 export patternsModule
+export constptrs
 
 var
   registryLock: Lock

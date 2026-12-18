@@ -57,6 +57,19 @@ suite "hyphenation":
     unregisterHyphenationPatterns("")
     check not hasHyphenationPatterns("de")
 
+  test "looked-up patterns stay read-only and survive unregistering":
+    registerHyphenationPatterns("en", parseTexHyphenationPatterns(LiangPatterns))
+    var patterns: ConstPtr[HyphenationPatterns]
+    require hyphenationPatternsFor("en", patterns)
+    static:
+      doAssert not compiles(
+        block:
+          patterns[].leftMin = 3
+      )
+    unregisterHyphenationPatterns("en")
+    check not hasHyphenationPatterns("en")
+    check patterns[].hyphenationPoints("hyphenation") == @[2, 6]
+
   test "pattern directories register hyph-utf8 and dictionary files by language":
     let directory = createTempDir("figdraw", "hyphenation")
     defer:

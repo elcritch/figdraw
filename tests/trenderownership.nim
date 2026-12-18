@@ -1,5 +1,4 @@
 import std/[isolation, unittest]
-import threading/smartptrs
 import sigils/rchannels
 
 import figdraw/common/[fonttypes, transfer]

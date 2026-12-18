@@ -11,6 +11,8 @@
   instead of calling OpenGL without a context.
 - Use Sigils' channel in the Siwin shared-payloads example to fix a GC-safety
   compile error on Nim 2.2.12.
+- Use Thetos 0.17.3 for shared glyph layouts and hyphenation patterns. FigDraw
+  drops its direct dependency on `threading`.
 
 ## 0.54.0
 
