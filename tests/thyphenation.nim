@@ -1,4 +1,5 @@
 import std/[os, strutils, tempfiles, unittest]
+import thetos/box
 
 import figdraw/common/hyphenation
 
@@ -56,6 +57,22 @@ suite "hyphenation":
     check hyphenationPoints("de", "ababab") == @[3]
     unregisterHyphenationPatterns("")
     check not hasHyphenationPatterns("de")
+
+  test "looked-up patterns are shared snapshots that survive unregistering":
+    registerHyphenationPatterns("en", parseTexHyphenationPatterns(LiangPatterns))
+    var patterns: Box[HyphenationPatterns]
+    require hyphenationPatternsFor("en", patterns)
+    static:
+      doAssert not compiles(
+        block:
+          patterns[].leftMin = 3
+      )
+    var edited = patterns
+    edited.mget().leftMin = 3
+    check patterns[].leftMin == 2
+    unregisterHyphenationPatterns("en")
+    check not hasHyphenationPatterns("en")
+    check patterns[].hyphenationPoints("hyphenation") == @[2, 6]
 
   test "pattern directories register hyph-utf8 and dictionary files by language":
     let directory = createTempDir("figdraw", "hyphenation")

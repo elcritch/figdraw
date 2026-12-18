@@ -1,7 +1,6 @@
-import std/[hashes, isolation, unicode]
+import std/[hashes, unicode]
 import pkg/harfbuzzy/layout
 export layout
-import threading/smartptrs
 import thetos/box
 import uimaths
 import filltypes
@@ -138,7 +137,7 @@ type
     ## refcount increment, and the field accessors copy the storage only when
     ## a shared arrangement is written through a `var`.
     storage: Box[GlyphArrangementData]
-    shared*: ConstPtr[GlyphArrangement] ## Immutable owner for a glyph-range view.
+    shared*: Box[GlyphArrangement] ## Immutable owner for a glyph-range view.
     viewGlyphStart*: uint32 ## Inclusive glyph offset in `shared`.
     viewGlyphEnd*: uint32 ## Exclusive glyph offset in `shared`.
     contentHash*: Hash
@@ -465,55 +464,58 @@ proc initArrangementRunes*(runes: openArray[Rune]): ArrangementRunes =
   ## Creates storage suitable for `GlyphArrangement` rune fields.
   initUtf8Runes(runes)
 
-proc shareGlyphArrangement*(layout: sink GlyphArrangement): ConstPtr[GlyphArrangement] =
+proc shareGlyphArrangement*(layout: sink GlyphArrangement): Box[GlyphArrangement] =
   ## Freeze one complete layout for read-only sharing across render threads.
   ## Glyph and UTF-8 storage is atomically refcounted and copy-on-write, so
   ## the caller may keep using its own copy without affecting the frozen one.
   var owned = move layout
-  if not owned.shared.isNil:
+  if not owned.shared.isEmpty:
     raise newException(ValueError, "cannot freeze a glyph-range view")
   if owned.arrangedGlyphs.len > 0 and
       (owned.positions.len > 0 or owned.selectionRects.len > 0):
     # ArrangedGlyph already owns both geometry values. Frozen layouts use it.
     owned.positions = @[]
     owned.selectionRects = @[]
-  newConstPtr(unsafeIsolate(move owned))
+  box(move owned)
 
 func glyphCount*(arrangement: GlyphArrangement): int
 
 proc glyphArrangementView*(
-    owner: ConstPtr[GlyphArrangement], glyphRange: Slice[int]
+    owner: Box[GlyphArrangement], glyphRange: Slice[int]
 ): GlyphArrangement =
   ## Borrows an inclusive glyph range from a complete arrangement.
   ## Legacy layouts without arranged glyph records use owned slices.
-  if owner.isNil or not owner[].shared.isNil or glyphRange.a < 0 or
-      glyphRange.b < glyphRange.a or glyphRange.b >= owner[].glyphCount() or
+  template layout(): untyped =
+    owner.unsafeGet()
+
+  if owner.isEmpty or not layout.shared.isEmpty or glyphRange.a < 0 or
+      glyphRange.b < glyphRange.a or glyphRange.b >= layout.glyphCount() or
       glyphRange.b >= high(uint32).int:
     raise newException(ValueError, "invalid glyph arrangement view range")
   let count = glyphRange.b - glyphRange.a + 1
   result.lines = @[0 .. count - 1]
-  result.maxSize = owner[].maxSize
-  result.minSize = owner[].minSize
-  result.bounding = owner[].bounding
-  if owner[].arrangedGlyphs.len > 0:
+  result.maxSize = layout.maxSize
+  result.minSize = layout.minSize
+  result.bounding = layout.bounding
+  if layout.arrangedGlyphs.len > 0:
     result.shared = owner
     result.viewGlyphStart = glyphRange.a.uint32
     result.viewGlyphEnd = (glyphRange.b + 1).uint32
   else:
     # Legacy layouts without ArrangedGlyph records retain the owned slice path.
-    result.runes = owner[].runes[glyphRange]
-    result.positions = owner[].positions[glyphRange]
-    result.selectionRects = owner[].selectionRects[glyphRange]
+    result.runes = layout.runes[glyphRange]
+    result.positions = layout.positions[glyphRange]
+    result.selectionRects = layout.selectionRects[glyphRange]
   # Index the spans: iterating a boxed field copies it.
-  for spanIndex in 0 ..< owner[].spans.len:
-    let span = owner[].spans[spanIndex]
+  for spanIndex in 0 ..< layout.spans.len:
+    let span = layout.spans[spanIndex]
     let first = max(span.a, glyphRange.a)
     let last = min(span.b, glyphRange.b)
     if first <= last:
       result.edit().spans.add first - glyphRange.a .. last - glyphRange.a
-      result.edit().fonts.add owner[].fonts[spanIndex]
-      if spanIndex < owner[].spanColors.len:
-        result.edit().spanColors.add owner[].spanColors[spanIndex]
+      result.edit().fonts.add layout.fonts[spanIndex]
+      if spanIndex < layout.spanColors.len:
+        result.edit().spanColors.add layout.spanColors[spanIndex]
 
 proc selectedTextBackend*(): TextBackendKind =
   ## Backend selected for new layouts on the calling thread.
@@ -596,19 +598,21 @@ func syntheticFontGlyphId*(fontId: FontId, rune: Rune): FontGlyphId {.inline.} =
 
 func arrangedGlyph*(arrangement: GlyphArrangement, glyphIndex: int): ArrangedGlyph =
   ## Return a glyph from a complete layout or a shared range view.
-  if arrangement.shared.isNil:
+  if arrangement.shared.isEmpty:
     arrangement.arrangedGlyphs[glyphIndex]
   else:
-    arrangement.shared[].arrangedGlyphs[int(arrangement.viewGlyphStart) + glyphIndex]
+    arrangement.shared.unsafeGet().arrangedGlyphs[
+      int(arrangement.viewGlyphStart) + glyphIndex
+    ]
 
 func isGlyphView*(arrangement: GlyphArrangement): bool =
-  not arrangement.shared.isNil
+  not arrangement.shared.isEmpty
 
 func displayRune*(arrangement: GlyphArrangement, glyphIndex: int): Rune =
-  if arrangement.shared.isNil:
+  if arrangement.shared.isEmpty:
     arrangement.runes[glyphIndex]
   else:
-    arrangement.shared[].runes[int(arrangement.viewGlyphStart) + glyphIndex]
+    arrangement.shared.unsafeGet().runes[int(arrangement.viewGlyphStart) + glyphIndex]
 
 func glyphSource(
   arrangement: GlyphArrangement, glyphIndex: int
@@ -616,7 +620,7 @@ func glyphSource(
 
 func sourceRune*(arrangement: GlyphArrangement, glyphIndex: int): Rune {.inline.} =
   ## Returns the cheap representative source rune for a glyph.
-  if arrangement.shared.isNil and arrangement.arrangedGlyphs.len == 0:
+  if arrangement.shared.isEmpty and arrangement.arrangedGlyphs.len == 0:
     arrangement.runes[glyphIndex]
   else:
     arrangement.arrangedGlyph(glyphIndex).rune
@@ -632,9 +636,9 @@ iterator sourceRunes*(arrangement: GlyphArrangement, glyphIndex: int): Rune =
   ## Iterates the source runes mapped to a glyph.
   let sourceRange = arrangement.sourceRuneRange(glyphIndex)
   if sourceRange.a <= sourceRange.b:
-    if not arrangement.shared.isNil:
+    if not arrangement.shared.isEmpty:
       for i in sourceRange:
-        yield arrangement.shared[].sourceRunes[i]
+        yield arrangement.shared.unsafeGet().sourceRunes[i]
     elif arrangement.sourceRunes.len > 0:
       for i in sourceRange:
         yield arrangement.sourceRunes[i]
@@ -655,7 +659,7 @@ func byteSourceIntersects(
 func glyphSource(
     arrangement: GlyphArrangement, glyphIndex: int
 ): GlyphSourceRange {.inline.} =
-  if not arrangement.shared.isNil or arrangement.arrangedGlyphs.len > 0:
+  if not arrangement.shared.isEmpty or arrangement.arrangedGlyphs.len > 0:
     arrangement.arrangedGlyph(glyphIndex).source
   else:
     GlyphSourceRange(
@@ -709,7 +713,7 @@ func glyphRangeForRawBytes*(
 
 func glyphCount*(arrangement: GlyphArrangement): int =
   ## Returns the number of visual glyphs in the arrangement.
-  if not arrangement.shared.isNil:
+  if not arrangement.shared.isEmpty:
     int(arrangement.viewGlyphEnd - arrangement.viewGlyphStart)
   elif arrangement.arrangedGlyphs.len > 0:
     arrangement.arrangedGlyphs.len
@@ -717,7 +721,7 @@ func glyphCount*(arrangement: GlyphArrangement): int =
     arrangement.runes.len
 
 func rectForGlyph(arrangement: GlyphArrangement, glyphIndex: int): Rect {.inline.} =
-  if not arrangement.shared.isNil or arrangement.arrangedGlyphs.len > 0:
+  if not arrangement.shared.isEmpty or arrangement.arrangedGlyphs.len > 0:
     arrangement.arrangedGlyph(glyphIndex).rect
   else:
     arrangement.selectionRects[glyphIndex]
@@ -1089,8 +1093,8 @@ func sourceRuneRangeAt*(arrangement: GlyphArrangement, point: Vec2): Slice[int] 
 
 func sourceRuneCount*(arrangement: GlyphArrangement): int =
   ## Returns the number of source runes represented by the arrangement.
-  if not arrangement.shared.isNil:
-    return arrangement.shared[].sourceRuneCount()
+  if not arrangement.shared.isEmpty:
+    return arrangement.shared.unsafeGet().sourceRuneCount()
   if arrangement.sourceRunes.len > 0:
     arrangement.sourceRunes.len
   else:

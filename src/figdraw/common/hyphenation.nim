@@ -1,14 +1,14 @@
 ## FigDraw's shared registry of caller-supplied hyphenation patterns.
 
-import std/[isolation, locks, os, strutils, tables]
-import threading/smartptrs
+import std/[locks, os, strutils, tables]
 import pkg/harfbuzzy/hyphenation as patternsModule
+import thetos/box
 
 export patternsModule
 
 var
   registryLock: Lock
-  registry: Table[string, ConstPtr[HyphenationPatterns]]
+  registry: Table[string, Box[HyphenationPatterns]]
 
 initLock(registryLock)
 
@@ -20,7 +20,7 @@ proc registerHyphenationPatterns*(
 ) =
   ## Makes `patterns` available to every thread for a BCP 47 language such as
   ## `en-US` or `en`. The empty language is the fallback for unmatched text.
-  let shared = newConstPtr(unsafeIsolate(move patterns))
+  let shared = box(move patterns)
   {.cast(gcsafe).}:
     withLock(registryLock):
       registry[language.normalizedLanguage()] = shared
@@ -36,7 +36,7 @@ proc clearHyphenationPatterns*() =
       registry.clear()
 
 proc hyphenationPatternsFor*(
-    language: string, patterns: var ConstPtr[HyphenationPatterns]
+    language: string, patterns: var Box[HyphenationPatterns]
 ): bool =
   ## Finds patterns for `language`, then its primary subtag, then the first
   ## regional variant of that subtag in sorted order, then the empty fallback.
@@ -67,7 +67,7 @@ proc hyphenationPatternsFor*(
         return true
 
 proc hasHyphenationPatterns*(language: string): bool =
-  var patterns: ConstPtr[HyphenationPatterns]
+  var patterns: Box[HyphenationPatterns]
   hyphenationPatternsFor(language, patterns)
 
 proc registerHyphenationDirectory*(directory: string): seq[string] =
@@ -88,6 +88,6 @@ proc registerHyphenationDirectory*(directory: string): seq[string] =
 
 proc hyphenationPoints*(language, word: string): seq[int] =
   ## Hyphenation points for `word` using registered patterns, if any.
-  var patterns: ConstPtr[HyphenationPatterns]
+  var patterns: Box[HyphenationPatterns]
   if hyphenationPatternsFor(language, patterns):
-    result = patterns[].hyphenationPoints(word)
+    result = patterns.unsafeGet().hyphenationPoints(word)

@@ -1,6 +1,6 @@
 import std/[isolation, unittest]
-import threading/smartptrs
 import sigils/rchannels
+import thetos/box
 
 import figdraw/common/[fonttypes, transfer]
 import figdraw/fignodes

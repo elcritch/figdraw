@@ -2,8 +2,8 @@
 
 import std/[tables, unicode]
 import pkg/vmath
-import threading/smartptrs
 import pkg/harfbuzzy/paragraph as sharedParagraph
+import thetos/box
 
 import ../fonttypes
 import ../hyphenation
@@ -25,7 +25,7 @@ type
 
   PatternLookup = object
     found: bool
-    patterns: ConstPtr[HyphenationPatterns]
+    patterns: Box[HyphenationPatterns]
 
   GlyphRecord = object
     ## One glyph with the per-glyph data that spans and runes otherwise hold.
@@ -136,7 +136,7 @@ proc breakParagraphLines*(
       patterns[language] = lookup
     let lookup = patterns[language]
     if lookup.found:
-      result = lookup.patterns[].hyphenationPoints(word)
+      result = lookup.patterns.unsafeGet().hyphenationPoints(word)
 
   # Lay out on the unshared storage so the generic layout can write fields.
   sharedParagraph.breakParagraphLines(
