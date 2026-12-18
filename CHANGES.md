@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- Require HarfNim 0.4.0 for the HarfNim text backend. Shaping and glyph
+  rasterization reuse parsed typefaces across threads and sizes. Each thread
+  keeps its own decoded outlines and hinting caches.
+
 ## 0.55.0
 
 - Use Thetos 0.17.3's `Box` for shared glyph layouts and hyphenation patterns. FigDraw

@@ -1,4 +1,4 @@
-import std/[math, tables]
+import std/math
 
 import pkg/chroma
 import pkg/pixie
@@ -15,39 +15,40 @@ when figdrawTextBackend == "harfnim":
   import std/options
   import pkg/harfbuzzy/harfnim_backend as hb
 else:
+  import std/tables
   import pkg/harfbuzzy as hb
 
-var hbFontCache {.threadvar.}: Table[FontId, hb.Typeface]
+  var hbFontCache {.threadvar.}: Table[FontId, hb.Typeface]
 
-proc initHbFont(fontId: FontId): hb.Typeface =
-  let
-    font = getFigFont(fontId)
-    source = getTypefaceSource(font.typefaceId)
+  proc initHbFont(font: FigFont): hb.Typeface =
+    let source = getTypefaceSource(font.typefaceId)
 
-  if source.data.len == 0:
-    raise newException(ValueError, "typeface source data is empty")
+    if source.data.len == 0:
+      raise newException(ValueError, "typeface source data is empty")
 
-  result = hb.initTypeface(hb.initFace(hb.initBlob(source.data), source.faceIndex))
-  var variations = newSeqOfCap[hb.Variation](font.variations.len)
-  for variation in font.variations:
-    variations.add hb.initVariation(hb.toTag(variation.tag), variation.value)
-  result.font.setVariations(variations)
+    result = hb.initTypeface(hb.initFace(hb.initBlob(source.data), source.faceIndex))
+    var variations = newSeqOfCap[hb.Variation](font.variations.len)
+    for variation in font.variations:
+      variations.add hb.initVariation(hb.toTag(variation.tag), variation.value)
+    result.font.setVariations(variations)
 
-proc cachedHbFont(fontId: FontId): hb.Typeface =
-  if fontId notin hbFontCache:
-    hbFontCache[fontId] = initHbFont(fontId)
-  hbFontCache[fontId]
+  proc cachedHbFont(fontId: FontId, font: FigFont): hb.Typeface =
+    if fontId notin hbFontCache:
+      hbFontCache[fontId] = initHbFont(font)
+    hbFontCache[fontId]
 
 proc clearGlyphIdFontCache*(fontId: FontId) =
-  hbFontCache.del(fontId)
+  when figdrawTextBackend != "harfnim":
+    hbFontCache.del(fontId)
 
 proc clearGlyphIdTypefaceCache*(typefaceId: TypefaceId) =
-  var fontIds: seq[FontId]
-  for fontId in hbFontCache.keys:
-    if getFigFont(fontId).typefaceId == typefaceId:
-      fontIds.add fontId
-  for fontId in fontIds:
-    hbFontCache.del(fontId)
+  when figdrawTextBackend != "harfnim":
+    var fontIds: seq[FontId]
+    for fontId in hbFontCache.keys:
+      if getFigFont(fontId).typefaceId == typefaceId:
+        fontIds.add fontId
+    for fontId in fontIds:
+      hbFontCache.del(fontId)
 
 proc toPath(commands: seq[hb.OutlineCommand]): Path =
   result = newPath()
@@ -144,10 +145,13 @@ proc renderGlyphIdGlyph*(
     lcdLayout = textLcdLayout(),
 ): Image {.discardable.} =
   ## Renders one glyph by shaped font glyph id through HarfBuzz draw callbacks.
-  let handles = cachedHbFont(fontId)
-
   let
     figFont = getFigFont(fontId)
+    handles =
+      when figdrawTextBackend == "harfnim":
+        figFont.sharedHarfnimTypeface()
+      else:
+        cachedHbFont(fontId, figFont)
     upem = handles.face.upem
   if upem == 0:
     return nil

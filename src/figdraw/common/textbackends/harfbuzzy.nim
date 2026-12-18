@@ -59,7 +59,8 @@ type
     fontId: FontId
     glyphFont: GlyphFont
 
-var harfbuzzTypefaceCache {.threadvar.}: Table[FontId, hb.Typeface]
+when figdrawTextBackend != "harfnim":
+  var harfbuzzTypefaceCache {.threadvar.}: Table[FontId, hb.Typeface]
 var harfbuzzGlyphExtentsCache {.threadvar.}:
   Table[(FontId, hb.Codepoint), tuple[found: bool, extents: hb.GlyphExtents]]
   ## Raw extents per font and glyph. Typefaces are cached per `FontId` and never
@@ -71,7 +72,8 @@ when figdrawTextBackend == "harfnim":
   var lightHintedGlyphs {.threadvar.}: Table[(FontId, hb.Codepoint), bool]
 
 proc clearThreadTextCaches*() =
-  reset(harfbuzzTypefaceCache)
+  when figdrawTextBackend != "harfnim":
+    reset(harfbuzzTypefaceCache)
   reset(harfbuzzGlyphExtentsCache)
   when figdrawTextBackend == "harfnim":
     reset(hintedImageOrigins)
@@ -542,20 +544,20 @@ proc toHarfbuzzFeatures(features: openArray[FontFeature]): seq[hb.Feature] =
       hb.toTag(feature.tag), feature.value, feature.start, feature.ending
     )
 
-proc toHarfbuzzVariations(variations: openArray[FontVariation]): seq[hb.Variation] =
-  for variation in variations:
-    result.add hb.initVariation(hb.toTag(variation.tag), variation.value)
+when figdrawTextBackend != "harfnim":
+  proc initHarfbuzzTypeface(font: FigFont, fontId: FontId): hb.Typeface =
+    if fontId in harfbuzzTypefaceCache:
+      return harfbuzzTypefaceCache[fontId]
 
-proc initHarfbuzzTypeface(font: FigFont, fontId: FontId): hb.Typeface =
-  if fontId in harfbuzzTypefaceCache:
-    return harfbuzzTypefaceCache[fontId]
-
-  let source = getTypefaceSource(font.typefaceId)
-  let blob = hb.initBlob(source.data)
-  let face = hb.initFace(blob, source.faceIndex)
-  result = hb.initTypeface(face)
-  result.font.setVariations(font.variations.toHarfbuzzVariations())
-  harfbuzzTypefaceCache[fontId] = result
+    let source = getTypefaceSource(font.typefaceId)
+    let blob = hb.initBlob(source.data)
+    let face = hb.initFace(blob, source.faceIndex)
+    result = hb.initTypeface(face)
+    var variations = newSeqOfCap[hb.Variation](font.variations.len)
+    for variation in font.variations:
+      variations.add hb.initVariation(hb.toTag(variation.tag), variation.value)
+    result.font.setVariations(variations)
+    harfbuzzTypefaceCache[fontId] = result
 
 proc fallbackFont(font: FigFont, typefaceId: TypefaceId): FigFont =
   result = font
@@ -571,10 +573,13 @@ proc initHarfbuzzFontInfos(font: FigFont): seq[HarfbuzzFontInfo] =
     let
       figFont = font.fallbackFont(typefaceId)
       fontInfo = glyphFontFor(figFont)
+      typeface =
+        when figdrawTextBackend == "harfnim":
+          figFont.sharedHarfnimTypeface()
+        else:
+          initHarfbuzzTypeface(figFont, fontInfo.id)
     result.add HarfbuzzFontInfo(
-      typeface: initHarfbuzzTypeface(figFont, fontInfo.id),
-      fontId: fontInfo.id,
-      glyphFont: fontInfo.glyph,
+      typeface: typeface, fontId: fontInfo.id, glyphFont: fontInfo.glyph
     )
 
 proc codepointNeedsFallback(codepoint: uint32): bool =
