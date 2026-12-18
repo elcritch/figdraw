@@ -8,6 +8,9 @@ from figdraw/common/textbackends/common import calcMinMaxContent
 when figdrawTextBackend == "pixie":
   import figdraw/common/textbackends/pixie as pixieBackend
   import pkg/pixie/fonts as pixieFonts
+when figdrawTextBackend == "harfnim":
+  from figdraw/common/typefaces import sharedHarfnimTypeface
+  from pkg/harfnim/font import ttTag, varCoords
 
 proc resetFontState() =
   resetFontCache(clearStaticTypefaces = true)
@@ -53,6 +56,21 @@ proc useCachedFontOnThread(args: FontCacheThreadArgs) {.thread.} =
     var owner = fontRef(getFigFont(args.fontId))
     doAssert owner.fontId == args.fontId
     doAssert owner.font.variations[0].tag == "wght"
+
+when figdrawTextBackend == "harfnim":
+  proc useSharedHarfnimTypeface(args: tuple[id: TypefaceId, tag: int]) {.thread.} =
+    {.cast(gcsafe).}:
+      defer:
+        clearThreadTextCaches()
+      let font = fontWithSize(args.id, 32)
+      doAssert font.sharedHarfnimTypeface().font.ttTag == args.tag
+      let arrangement = typesetForMeasurement(
+        rect(0, 0, 180, 60), [(fs(font), "A")], minContent = false, wrap = false
+      )
+      doAssert arrangement.arrangedGlyphs.len == 1
+      for glyph in arrangement.glyphs():
+        let image = glyph.generateGlyph(force = true, upload = false)
+        doAssert image != nil and image.opaqueBounds().w > 0
 
 proc recvImageMsg(kind: ImageMsgKind): ImageMsg =
   require tryRecvImageMsg(result)
@@ -422,6 +440,12 @@ suite "fontutils":
     check not info.bold
     check not info.italic
 
+    when figdrawTextBackend == "harfnim":
+      let boldId = loadTypeface(SystemTypefaceFile(path: collectionPath, faceIndex: 0))
+      let regular = fontWithSize(typefaceId, 20).sharedHarfnimTypeface()
+      let bold = fontWithSize(boldId, 20).sharedHarfnimTypeface()
+      check regular.font.ttTag != bold.font.ttTag
+
   test "system typeface result loads the selected collection face":
     let
       tempDir = createTempDir("figdraw-system-font-test-", "")
@@ -532,6 +556,35 @@ suite "fontutils":
     check getTypefaceSource(typefaceId).name == "Ubuntu.ttf"
     check "changed" notin getTypefaceInfo(typefaceId).layoutScripts
     drainImageMessages()
+
+  when figdrawTextBackend == "harfnim":
+    test "render threads reuse a HarfNim shaper until the font registry resets":
+      let
+        data = readFile(figDataDir() / "Ubuntu.ttf")
+        id = loadTypeface("Ubuntu.ttf", data, TTF)
+        font = fontWithSize(id, 20)
+        tag = font.sharedHarfnimTypeface().font.ttTag
+      var workers: array[4, Thread[tuple[id: TypefaceId, tag: int]]]
+      for worker in workers.mitems:
+        createThread(worker, useSharedHarfnimTypeface, (id, tag))
+      joinThreads(workers)
+      check font.sharedHarfnimTypeface().font.ttTag == tag
+
+      resetFontCache()
+      expect ValueError:
+        discard font.sharedHarfnimTypeface()
+      check loadTypeface("Ubuntu.ttf", data, TTF) == id
+      check font.sharedHarfnimTypeface().font.ttTag != tag
+
+    test "HarfNim rejects nonfinite variations before caching a font":
+      let
+        id = loadTypeface("Ubuntu.ttf")
+        font =
+          FigFont(typefaceId: id, variations: @[fontVariation("wght", NaN.float32)])
+      expect ValueError:
+        discard font.cacheFont()
+      expect ValueError:
+        discard font.sharedHarfnimTypeface()
 
   test "raster font ids ignore shaping-only settings":
     let
@@ -1342,6 +1395,16 @@ suite "fontutils":
         lightFont.variations
       check getFigFont(boldArrangement.arrangedGlyphs[0].fontId).variations ==
         boldFont.variations
+
+      when figdrawTextBackend == "harfnim":
+        let light = lightFont.sharedHarfnimTypeface()
+        let bold = boldFont.sharedHarfnimTypeface()
+        var larger = lightFont
+        larger.size *= 2
+        let sameVariation = larger.sharedHarfnimTypeface()
+        check light.font.varCoords != bold.font.varCoords
+        check light.font.varCoords[0].unsafeAddr ==
+          sameVariation.font.varCoords[0].unsafeAddr
 
     test "shaping backend wrap creates line slices at shaped glyph boundaries":
       let fontData = readFile(figDataDir() / "Ubuntu.ttf")

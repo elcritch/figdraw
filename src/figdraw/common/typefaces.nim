@@ -14,8 +14,20 @@ import pkg/chronicles
 import ./imgutils
 import ./fonttypes
 import ./shared
+import ./textbackends/state
 import ./typefaceinfos
 import ../extras/systemfonts
+
+when figdrawTextBackend == "harfnim":
+  from pkg/harfbuzzy/harfnim_backend as hb import nil
+  import pkg/thetos/atom
+
+  static:
+    doAssert compiles(
+      block:
+        var cell: Atom[hb.Typeface]
+        cell.store(default(hb.Typeface))
+    ), "Shared HarfNim typefaces require HarfNim 0.4.0 or later"
 
 export
   SystemTypefaceFile, SystemTypeface, TypefaceInfo, TypefaceLocalizedName,
@@ -60,8 +72,16 @@ var
 
 fontLock.initLock()
 
+when figdrawTextBackend == "harfnim":
+  type HarfnimTypefaces = object
+    base: hb.Typeface
+    variations: Table[seq[FontVariation], hb.Typeface]
+
+  var harfnimTypefaces: Table[TypefaceId, HarfnimTypefaces]
+
 proc resetFontCache*(clearStaticTypefaces: bool) =
   ## Clears registered typefaces, metadata, fonts, and their cached glyph images.
+  ## Clears the shared HarfNim typefaces when built with HarfNim.
   ## Also clears the calling thread's parsed-typeface cache. Other threads keep
   ## their local parsed caches until they exit.
   ## Call only while font work and rendering are idle and old FontRef handles
@@ -77,6 +97,8 @@ proc resetFontCache*(clearStaticTypefaces: bool) =
       fontUiScaleTable.clear()
       typefaceSourceTable.clear()
       typefaceInfoTable.clear()
+      when figdrawTextBackend == "harfnim":
+        harfnimTypefaces.clear()
       if clearStaticTypefaces:
         staticTypefaceTable.clear()
   for id in typefaceIds:
@@ -420,6 +442,49 @@ proc getTypefaceSource*(id: TypefaceId): TypefaceSource =
       ValueError, "typeface source data is not available for id " & $Hash(id)
     )
 
+when figdrawTextBackend == "harfnim":
+  proc validateVariations(variations: openArray[FontVariation]) =
+    for variation in variations:
+      if classify(variation.value) in {fcNan, fcInf, fcNegInf}:
+        raise newException(ValueError, "font variation coordinates must be finite")
+
+  proc withVariations(
+      cached: var HarfnimTypefaces, variations: seq[FontVariation]
+  ): hb.Typeface =
+    if variations.len == 0:
+      return cached.base
+    cached.variations.withValue(variations, configured):
+      return configured[]
+
+    var coordinates = newSeqOfCap[hb.Variation](variations.len)
+    for variation in variations:
+      coordinates.add hb.initVariation(hb.toTag(variation.tag), variation.value)
+    result = cached.base
+    hb.setVariations(result.font, coordinates)
+    cached.variations[variations] = result
+
+  proc sharedHarfnimTypeface*(font: FigFont): hb.Typeface =
+    ## Reuses the parsed face and the configured shaper at this variation
+    ## location across font sizes, display scales, and render threads.
+    validateVariations(font.variations)
+    let id = font.typefaceId
+    {.cast(gcsafe).}:
+      withLock(fontLock):
+        if id in harfnimTypefaces:
+          return harfnimTypefaces[id].withVariations(font.variations)
+
+      # Parse outside the lock so other windows can look up their fonts.
+      # If two threads load a cold face, keep whichever one publishes first.
+      let source = getTypefaceSource(id)
+      if source.data.len == 0:
+        raise newException(ValueError, "typeface source data is empty")
+      let base =
+        hb.initTypeface(hb.initFace(hb.initBlob(source.data), source.faceIndex))
+      withLock(fontLock):
+        result = harfnimTypefaces
+          .mgetOrPut(id, HarfnimTypefaces(base: base))
+          .withVariations(font.variations)
+
 proc getTypefaceInfo*(id: TypefaceId): TypefaceInfo =
   ## Returns backend-neutral metadata cached when the typeface was registered.
   ##
@@ -493,6 +558,8 @@ proc rasterFont(font: FigFont): FigFont =
   )
 
 proc registerFont(font: FigFont): FontId =
+  when figdrawTextBackend == "harfnim":
+    validateVariations(font.variations)
   var raster = font.rasterFont()
   let
     uiScale = figUiScale()

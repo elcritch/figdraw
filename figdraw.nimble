@@ -39,7 +39,7 @@ feature "textBackendHarfnimBidi":
   discard
 feature "textBackendHarfnim":
   requires "gh:elcritch/harfbuzzy >= 0.8.4"
-  requires "gh:nimbase/harfnim >= 0.3.6"
+  requires "gh:nimbase/harfnim >= 0.4.0"
 feature "textBackendUirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "lottie":
@@ -66,7 +66,7 @@ feature "metal":
 feature "sharedlib":
   requires "nim >= 2.4.2"
   requires "gh:elcritch/binny >= 0.14.1"
-  requires "gh:nimbase/harfnim >= 0.3.6"
+  requires "gh:nimbase/harfnim >= 0.4.0"
 
 when defined(feature.figdraw.sharedlib):
   import std/os
