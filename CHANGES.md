@@ -1,5 +1,13 @@
 # Changes
 
+## 0.55.0
+
+- Use Thetos 0.17.3's `Box` for shared glyph layouts and hyphenation patterns. FigDraw
+  drops its direct dependency on `threading`. `GlyphArrangement.shared` and
+  `shareGlyphArrangement` now use `Box` instead of `ConstPtr`.
+- Use Sigils' channel in the Siwin shared-payloads example to fix a GC-safety
+  compile error on Nim 2.2.12.
+
 ## 0.54.1
 
 - On Metal, wrap a render in `renderer.ctx.withMetalDrawable(drawable)` to
@@ -9,10 +17,6 @@
 - Fix Metal texture uploads and screenshot readback on Intel Macs. If Metal
   fails on macOS and no OpenGL context is current, FigDraw reports an error
   instead of calling OpenGL without a context.
-- Use Sigils' channel in the Siwin shared-payloads example to fix a GC-safety
-  compile error on Nim 2.2.12.
-- Use Thetos 0.17.3's `Box` for shared glyph layouts and hyphenation patterns. FigDraw
-  drops its direct dependency on `threading`.
 
 ## 0.54.0
 
