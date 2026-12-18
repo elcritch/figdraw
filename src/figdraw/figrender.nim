@@ -45,7 +45,8 @@ else:
   export glutils
 
 when UseMetalBackend:
-  export withMetalDrawable
+  import ./metal/metal_display_link
+  export withMetalDrawable, metal_display_link
 
 const FastShadows {.booldefine: "figuro.fastShadows".}: bool = false
 
@@ -2175,7 +2176,7 @@ proc renderFrame*[BackendState; Input: RenderInput](
       )
     except CatchableError as exc:
       if renderer.ctx.kind() == rbOpenGL or renderer.ctx.usesSharedFrames() or
-          not allowOpenGlFallback:
+          not allowOpenGlFallback or exc of UnpacedFrameError:
         raise
       if not renderer.contextActivation.isNil:
         # Window hosts may skip binding their OpenGL context while another

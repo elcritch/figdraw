@@ -92,6 +92,7 @@ type MetalContext* = ref object of figbackend.BackendContext # Metal objects
   # Windowing code owns attaching/sizing this layer.
   presentLayer*: CAMetalLayer
   suppliedDrawable: ObjcOwned[CAMetalDrawable]
+  suppliedDrawablesOnly: bool
   deferPresent: bool
   deferredDrawable: ObjcOwned[MTLDrawable]
 
@@ -1932,6 +1933,13 @@ proc beginFrame*(
     clearMainColor: Color = whiteColor,
 ) =
   assert ctx.frameBegun == false, "ctx.beginFrame has already been called."
+  if ctx.suppliedDrawablesOnly and ctx.suppliedDrawable.isNil and
+      not ctx.presentLayer.isNil:
+    # Core Animation aborts the process if a linked layer's nextDrawable runs.
+    raise newException(
+      UnpacedFrameError,
+      "A display link paces this layer; render inside withMetalDrawable",
+    )
   ctx.frameBegun = true
 
   ctx.frameAutoreleasePool.start()
@@ -2031,6 +2039,10 @@ proc supplyDrawable(ctx: BackendContext, drawable: CAMetalDrawable): MetalContex
   if not result.suppliedDrawable.isNil:
     raise newException(ValueError, "A drawable is already pending for this frame")
   result.suppliedDrawable.resetBorrowed(drawable)
+
+method requireSuppliedDrawables*(ctx: MetalContext, required = true): bool =
+  ctx.suppliedDrawablesOnly = required
+  true
 
 proc clearSuppliedDrawable(ctx: MetalContext) =
   ctx.suppliedDrawable.clear()
