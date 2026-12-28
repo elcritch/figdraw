@@ -1,4 +1,4 @@
-version = "0.55.0"
+version = "0.55.1"
 author = "Jaremy Creechley"
 description = "UI Engine for Nim"
 license = "MIT"
@@ -57,7 +57,7 @@ feature "surfer":
 feature "siwin":
   # Upstream Siwin #72 added threaded frames and native resize coordination.
   # Siwin #73 loads Vulkan on Windows only when it is used.
-  requires "gh:levovix0/siwin#97b614186e99823f139b6f6583f82958c3d263de"
+  requires "gh:levovix0/siwin#7dbf2a1f1d76a1e7eab725f60c618b55a3067838"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":

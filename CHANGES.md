@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.55.1
 
 - Require HarfNim 0.4.0 for the HarfNim text backend. Shaping and glyph
   rasterization reuse parsed typefaces across threads and sizes. Each thread
