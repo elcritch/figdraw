@@ -1,10 +1,12 @@
 # Changes
 
-## Unreleased
+## 0.55.1
 
 - Require HarfNim 0.4.0 for the HarfNim text backend. Shaping and glyph
   rasterization reuse parsed typefaces across threads and sizes. Each thread
   keeps its own decoded outlines and hinting caches.
+- Update Siwin so Windows programs start without `vulkan-1.dll`. Vulkan is loaded
+  only when a Vulkan window is created.
 
 ## 0.55.0
 
