@@ -56,7 +56,8 @@ feature "surfer":
   # TODO: Put this in surfer's manifest.
 feature "siwin":
   # Upstream Siwin #72 added threaded frames and native resize coordination.
-  requires "gh:levovix0/siwin#97d8845888f962609f04a7ca840d2e9d2349cb47"
+  # Siwin #73 loads Vulkan on Windows only when it is used.
+  requires "gh:levovix0/siwin#97b614186e99823f139b6f6583f82958c3d263de"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
