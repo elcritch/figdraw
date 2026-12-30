@@ -4,6 +4,28 @@ import figdraw/common/shared
 import figdraw/windowing/siwinshim
 
 suite "siwin scale":
+  when defined(windows):
+    test "Win32 reports its native scale and uses backing pixels":
+      let window = sharedSiwinGlobals().newSoftwareRenderingWindow(
+          size = ivec2(360, 240), title = "figdraw test: Win32 scale"
+        )
+      let previousScale = figUiScale()
+      defer:
+        window.close()
+        setFigUiScale(previousScale)
+
+      window.firstStep(makeVisible = false)
+      check window.inputUsesBackingPixels()
+      check window.contentScale() == window.uiScale()
+      check window.inputDeviceScale() == window.uiScale()
+
+      setFigUiScale(1.5'f32)
+      let
+        backing = window.backingSize()
+        logical = window.logicalSize()
+      check abs(logical.x * figUiScale() - backing.x.float32) < 0.01'f32
+      check abs(logical.y * figUiScale() - backing.y.float32) < 0.01'f32
+
   test "X11 logical size accounts for backing pixel scale":
     when defined(linux) or defined(bsd):
       block runNativeWindow:

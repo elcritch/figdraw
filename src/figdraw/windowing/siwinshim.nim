@@ -400,7 +400,7 @@ proc backingSize*(window: Window): IVec2 =
     window.size
 
 proc inputUsesBackingPixels*(window: Window): bool =
-  when defined(macosx):
+  when defined(macosx) or defined(windows):
     not window.isNil
   elif defined(linux) or defined(bsd):
     window of siX11Window.WindowX11 or window of siWaylandWindow.WindowWayland
@@ -424,7 +424,7 @@ proc contentScale*(window: Window): float32 =
       return 1.0
     let backing = contentView.convertRectToBacking(bounds)
     (backing.size.width / bounds.size.width).float32
-  elif defined(linux) or defined(bsd):
+  elif defined(linux) or defined(bsd) or defined(windows):
     let backendScale = window.uiScale()
     let scale = if backendScale > 0: backendScale else: 1.0
     scale
