@@ -1,5 +1,11 @@
 # Changes
 
+## 0.55.2
+
+- Read Windows UI scaling from Siwin and convert Win32 client dimensions and
+  mouse coordinates from backing pixels to logical units.
+- Use the Siwin fix for native popup positioning on Windows.
+
 ## 0.55.1
 
 - Require HarfNim 0.4.0 for the HarfNim text backend. Shaping and glyph

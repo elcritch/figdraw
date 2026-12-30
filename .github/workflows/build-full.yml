@@ -438,12 +438,12 @@ jobs:
 
     - *install_atlas_windows
 
-    - name: Install Nim 2.4.2
-      run: atlas env 2.4.2 --binary --github-path
+    - name: Install Nim 2.4.4
+      run: atlas env 2.4.4 --binary --github-path
 
     - name: Check compiler and install matching NIF tools
       run: |
-        nim --version | grep -F 'Nim Compiler Version 2.4.2 '
+        nim --version | grep -F 'Nim Compiler Version 2.4.4 '
         cd "$(dirname "$(command -v nim)")/.."
         for tool in nifler nifmake; do
           if [[ ! -x "bin/$tool" ]]; then

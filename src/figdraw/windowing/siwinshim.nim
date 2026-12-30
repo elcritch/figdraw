@@ -38,7 +38,7 @@ when defined(linux) or defined(bsd):
     when UseOpenGlFallback:
       import siwin/platforms/x11/glx as siX11Glx
       import siwin/platforms/x11/windowOpengl as siX11OpenGlWindow
-      import siwin/platforms/x11/x11api as siX11Api
+      from siwin/platforms/x11/x11api as siX11Api import nil
       import siwin/platforms/wayland/egl as siWaylandEgl
       from siwin/platforms/wayland/protocol import Wl_surface, commit
       import siwin/platforms/wayland/windowOpengl as siWaylandOpenGlWindow
@@ -400,7 +400,7 @@ proc backingSize*(window: Window): IVec2 =
     window.size
 
 proc inputUsesBackingPixels*(window: Window): bool =
-  when defined(macosx):
+  when defined(macosx) or defined(windows):
     not window.isNil
   elif defined(linux) or defined(bsd):
     window of siX11Window.WindowX11 or window of siWaylandWindow.WindowWayland
@@ -424,7 +424,7 @@ proc contentScale*(window: Window): float32 =
       return 1.0
     let backing = contentView.convertRectToBacking(bounds)
     (backing.size.width / bounds.size.width).float32
-  elif defined(linux) or defined(bsd):
+  elif defined(linux) or defined(bsd) or defined(windows):
     let backendScale = window.uiScale()
     let scale = if backendScale > 0: backendScale else: 1.0
     scale
@@ -708,7 +708,8 @@ when UseVulkanBackend and UseOpenGlFallback and (defined(linux) or defined(bsd))
     of sogfX11:
       let initializeOpenGl = not fallback.initialized
       if initializeOpenGl:
-        var visualInfo = fallback.x11Display.getWindowVisualInfo(fallback.x11Drawable)
+        var visualInfo =
+          siX11Api.getWindowVisualInfo(fallback.x11Display, fallback.x11Drawable)
         fallback.x11Context = fallback.x11Display.newGlxContext(visualInfo.addr)
         fallback.initialized = true
       fallback.x11Display.makeCurrent(fallback.x11Drawable, fallback.x11Context)
