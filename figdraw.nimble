@@ -56,7 +56,7 @@ feature "surfer":
   # TODO: Put this in surfer's manifest.
 feature "siwin":
   # Siwin #75 reports Win32 DPI and positions native popups in backing pixels.
-  requires "gh:elcritch/siwin#fix/win32-popup-client-origin"
+  requires "gh:levovix0/siwin#main"
 feature "uirelays":
   requires "gh:elcritch/uirelays#fix/native-font-lifetime"
 feature "vulkan":
