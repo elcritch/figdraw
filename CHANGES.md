@@ -1,5 +1,10 @@
 # Changes
 
+## 0.55.3
+
+- Shared-library clients can import SVG resource and font handle declarations
+  without compiling SVG parsing or font shaping.
+
 ## 0.55.2
 
 - Read Windows UI scaling from Siwin and convert Win32 client dimensions and
