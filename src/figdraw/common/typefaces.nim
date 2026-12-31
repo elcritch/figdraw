@@ -13,6 +13,7 @@ import pkg/chronicles
 
 import ./imgutils
 import ./fonttypes
+from ./fontrefs import FontRef, font, fontId, isNil, sameFontRef, retainFontRef
 import ./shared
 import ./textbackends/state
 import ./typefaceinfos
@@ -29,6 +30,8 @@ when figdrawTextBackend == "harfnim":
         cell.store(default(hb.Typeface))
     ), "Shared HarfNim typefaces require HarfNim 0.4.0 or later"
 
+export FontRef, font, fontId, isNil, sameFontRef
+
 export
   SystemTypefaceFile, SystemTypeface, TypefaceInfo, TypefaceLocalizedName,
   TypefaceVariationAxis
@@ -44,20 +47,9 @@ type TypefaceSource* = object
   kind*: TypeFaceKinds
   faceIndex*: int
 
-type
-  ResolvedTypefacePath = object
-    path: string
-    faceIndex: int
-
-  FontRefHandle = object
-    value: FigFont
-    id: FontId
-
-  ## Thread-affine managed font handle.
-  ##
-  ## Pass raw FontId or FigFont values across threads and create a new FontRef on
-  ## the receiving thread when that thread needs ownership.
-  FontRef* = ref FontRefHandle
+type ResolvedTypefacePath = object
+  path: string
+  faceIndex: int
 
 var
   typefaceTable* {.threadvar.}: Table[TypefaceId, Typeface]
@@ -120,26 +112,6 @@ proc hasFont*(id: FontId): bool =
   {.cast(gcsafe).}:
     withLock(fontLock):
       result = id in fontTable
-
-proc `=destroy`(fontRef: var FontRefHandle) =
-  releaseFontRefId(fontRef.id)
-  `=destroy`(fontRef.value)
-
-func font*(fontRef: FontRef): lent FigFont {.inline.} =
-  ## The font owned by this handle.
-  fontRef.value
-
-func fontId*(fontRef: FontRef): FontId {.inline.} =
-  ## The registered font ID owned by this handle.
-  fontRef.id
-
-proc isNil*(fontRef: FontRef): bool =
-  ## Whether the font handle is empty.
-  system.isNil(fontRef)
-
-proc sameFontRef*(a, b: FontRef): bool =
-  ## Whether two font handles retain the same ownership object.
-  a == b
 
 proc normalizeTypefaceLookupName(name: string): string =
   name.toLowerAscii()
@@ -605,10 +577,7 @@ proc defaultFontLineHeight*(font: FigFont): float32 =
 proc fontRef*(font: sink FigFont): FontRef =
   ## Retain a font cache ID for the current thread.
   let (fontId, _) = font.convertFont()
-  retainFontRefId(fontId)
-  new result
-  result.value = ensureMove font
-  result.id = fontId
+  retainFontRef(font, fontId)
 
 proc fontRef*(typefaceId: TypefaceId, size: float32): FontRef =
   ## Build a FigFont from a typeface and size, then retain its font cache ID.

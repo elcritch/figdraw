@@ -1,7 +1,7 @@
 ## SVG paint resources adapted from Merenda.
 ## Covered by FigDraw's MIT license.
 
-import std/[hashes, math, strutils, tables]
+import std/[hashes, importutils, math, strutils, tables]
 
 import pkg/pixie
 
@@ -12,7 +12,14 @@ from ../common/fonttypes import
 from ../common/fontutils import typeset
 from ../common/typefaces import FontRef, font, fontRef, fontId, getFigFont
 import ../utils/drawmeshes
-import ./[svgpathloader, svgfields, svgstrokes, svgraster]
+import ./[svgpathloader, svgfields, svgimagetypes, svgstrokes, svgraster]
+
+export svgimagetypes except SvgCoverageCache, SvgMeshCache
+
+privateAccess(SvgCoverageCache)
+privateAccess(SvgMeshCache)
+privateAccess(SvgLayer)
+privateAccess(SvgMtsdfResource)
 
 const
   DefaultSvgMtsdfLongEdge* = 192
@@ -20,115 +27,6 @@ const
   DefaultSvgMtsdfPixelRange* = 6.0
 
 type
-  SvgMtsdfError* = object of CatchableError
-    ## Raised when SVG path loading or MTSDF generation fails.
-
-  SvgRenderMode* = enum
-    srmMtsdf ## Use vector primitives and MTSDF fields.
-    srmRaster ## Cache each ordinary fill and stroke as a cropped RGBA image.
-
-  SvgLayerKind* = enum
-    slkMtsdfFill
-    slkMtsdfStroke
-    slkStrokePath
-    slkStrokeMesh
-    slkCircle
-    slkEllipse
-    slkRectangle
-    slkRasterGroup
-    slkGroupStart
-    slkGroupEnd
-    slkText
-
-  SvgFontResolver* = proc(family: string, size: float32): FontRef {.closure.}
-    ## Selects a registered font for the requested family and SVG pixel size.
-
-  SvgPathSegmentKind* = enum
-    spsLine
-    spsQuadratic
-    spsCubic
-
-  SvgStrokeCap* = enum
-    svcButt
-    svcRound
-    svcSquare
-
-  SvgStrokeJoin* = enum
-    svjMiter
-    svjRound
-    svjBevel
-
-  SvgPathSegment* = object ## One stroked path segment in SVG document coordinates.
-    kind*: SvgPathSegmentKind
-    start*, control1*, control2*, stop*: Vec2
-
-  SvgAffineTransform* = object ## A 2D affine transform in SVG document coordinates.
-    a*, b*, c*, d*, tx*, ty*: float32
-
-  SvgCoverageCache = object
-    scale: float32
-    image: ImageRef
-    frame: Rect
-
-  SvgMeshCache = ref object
-    path: Path
-    sourcePath: Path
-    sourceTransform: SvgAffine
-    width, miterLimit, dashOffset: float32
-    cap: LineCap
-    join: LineJoin
-    dashes: seq[float32]
-    key: string
-    documentScale, requestedRange: float64
-    adaptive: bool
-    coverage: seq[SvgCoverageCache]
-    image: ImageRef
-    frame: Rect
-    pixelRange: float32
-
-  SvgLayer* = object ## One ordered SVG paint operation or group boundary.
-    paint*: Color
-    transform*: SvgAffineTransform
-    meshCache: SvgMeshCache
-    case kind*: SvgLayerKind
-    of slkMtsdfFill, slkMtsdfStroke:
-      image*: ImageRef
-      frame*: Rect
-      pixelRange*: float32
-      mtsdfStrokeWidth*: float32
-    of slkStrokeMesh:
-      meshOps*: seq[DrawableOp]
-      meshStrokeWidth*: float32 ## Approximate stroke width in document coordinates.
-    of slkStrokePath:
-      segments*: seq[SvgPathSegment]
-      strokeWidth*: float32
-      strokeCap*: SvgStrokeCap
-      strokeJoin*: SvgStrokeJoin
-      dashArray*: seq[float32]
-      dashOffset*: float32
-    of slkRasterGroup:
-      rasterImage*, tintImage*: ImageRef
-      rasterFrame*: Rect
-    of slkGroupStart:
-      groupOpacity*: float32 ## Opacity applied once to all layers until its group end.
-    of slkGroupEnd:
-      discard
-    of slkText:
-      textLayout*: GlyphArrangement
-      textBounds*: Rect
-    of slkCircle, slkEllipse, slkRectangle:
-      primitiveBounds*: Rect
-      drawsFill*, drawsStroke*: bool
-      strokePaint*: Color
-      localStrokeWidth*: float32
-
-  SvgMtsdfResource* = object
-    ## Reusable ordered vector and MTSDF layers generated from an SVG.
-    layers*: seq[SvgLayer]
-    textFonts: Table[FontId, FontRef]
-    elementCount*: Natural
-    size*: Vec2
-
   PreparedSvgImage = object
     layer: int
     name: string
@@ -194,13 +92,13 @@ proc toSegment(segment: svgpathloader.SvgStrokeSegment): SvgPathSegment =
     stop: segment.stop,
   )
 
-proc toStrokeCap(value: svgpathloader.SvgStrokeCap): SvgStrokeCap =
+proc toStrokeCap(value: svgpathloader.SvgStrokeCap): svgimagetypes.SvgStrokeCap =
   case value
   of sscButt: svcButt
   of sscRound: svcRound
   of sscSquare: svcSquare
 
-proc toStrokeJoin(value: svgpathloader.SvgStrokeJoin): SvgStrokeJoin =
+proc toStrokeJoin(value: svgpathloader.SvgStrokeJoin): svgimagetypes.SvgStrokeJoin =
   case value
   of ssjMiter: svjMiter
   of ssjRound: svjRound
@@ -232,7 +130,7 @@ proc newMtsdfLayer(
     kind: slkMtsdfFill, paint: paint, frame: field.frame, pixelRange: field.pixelRange
   )
 
-proc matrix(value: SvgAffine): Mat3 =
+proc matrix(value: SvgAffine | SvgAffineTransform): Mat3 =
   result = mat3()
   result[0, 0] = value.a
   result[0, 1] = value.b
@@ -646,7 +544,7 @@ proc prepareSvgMtsdfResource*(
                 dashOffset: element.strokeDashOffset,
                 meshCache: SvgMeshCache(
                   sourcePath: element.strokePath,
-                  sourceTransform: element.sourceTransform,
+                  sourceTransform: element.sourceTransform.toAffine(),
                   width: element.sourceStrokeWidth,
                   cap: element.strokeCap.lineCap(),
                   join: element.strokeJoin.lineJoin(),
