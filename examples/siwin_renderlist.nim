@@ -146,6 +146,8 @@ when isMainModule:
   var fpsFrames = 0
   var fpsStart = epochTime()
   renderer.setupBackend(appWindow)
+  when defined(macosx) and not defined(ios):
+    appWindow.rendersResizeSynchronously = renderer.backendKind() == rbMetal
   appWindow.title = siwinWindowTitle(renderer, appWindow, "Siwin RenderList")
 
   info "Siwin renderlist startup",
@@ -160,19 +162,24 @@ when isMainModule:
   var lastSize = vec2(0.0'f32, 0.0'f32)
   var redrawCount = 0
 
-  proc redraw() =
+  proc redraw(event: RenderEvent) =
     inc redrawCount
-    renderer.beginFrame()
     let sz = appWindow.logicalSize()
     if sz != lastSize:
       lastSize = sz
       renders = makeRenderTree(sz.x, sz.y)
     if redrawCount <= 3 or (redrawCount mod 240) == 0:
       debug "redraw start", redraw = redrawCount, width = sz.x, height = sz.y
-    renderer.renderFrame(renders, sz)
+    if event.window.renderingResize:
+      let frame = event.frame
+      frame.delay()
+      renderer.renderDelayedFrame(frame, renders, sz)
+    else:
+      renderer.beginFrame()
+      renderer.renderFrame(renders, sz)
+      renderer.endFrame()
     if redrawCount <= 3 or (redrawCount mod 240) == 0:
       debug "redraw end", redraw = redrawCount
-    renderer.endFrame()
 
   appWindow.eventsHandler = WindowEventsHandler(
     onClose: proc(e: CloseEvent) =
@@ -186,7 +193,7 @@ when isMainModule:
         close(e.window)
     ,
     onRender: proc(e: RenderEvent) =
-      redraw(),
+      redraw(e),
   )
   appWindow.firstStep()
   appWindow.refreshUiScale(useAutoScale)
