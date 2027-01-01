@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- Release deferred Metal drawables after synchronized macOS window resizes.
+
 ## 0.56.1
 
 - Render full redraws directly into Metal window drawables. Screenshots copy
