@@ -278,21 +278,29 @@ when UseOpenGlBackend:
         ctx.endFrame()
         testWindow.renderer.takeOneFrameScreenshot().assertPixel(192, 0, 0)
 
-    test "resizing releases replaced backdrop textures":
+    test "backdrop textures are allocated on demand and released on resize":
       withWindow:
         let ctx = testWindow.ctx
-        proc drawBlur(size: float32) =
-          ctx.beginFrame(vec2(size, size), clearMain = true)
-          ctx.drawBackdropBlur(rect(8, 8, 32, 32), default(CornerRadii2D[float32]), 4)
-          ctx.endFrame()
-
-        drawBlur(128)
+        ctx.beginFrame(vec2(128, 128), clearMain = true)
+        ctx.drawRect(rect(8, 8, 32, 32), color(1, 0, 0, 1))
+        ctx.endFrame()
+        check ctx.backdropTexture.textureId == 0
+        check ctx.backdropBlurTempTexture.textureId == 0
+        ctx.beginFrame(vec2(128, 128), clearMain = true)
+        ctx.drawBackdropBlur(rect(8, 8, 32, 32), default(CornerRadii2D[float32]), 4)
+        ctx.endFrame()
         let oldBackdrop = ctx.backdropTexture.textureId
         let oldTemp = ctx.backdropBlurTempTexture.textureId
+        check oldBackdrop != 0
+        check oldTemp != 0
         ctx.beginFrame(vec2(96, 96), clearMain = true)
         check glIsTexture(oldBackdrop) == GL_FALSE
-        ctx.drawBackdropBlur(rect(8, 8, 32, 32), default(CornerRadii2D[float32]), 4)
         check glIsTexture(oldTemp) == GL_FALSE
+        check ctx.backdropTexture.textureId == 0
+        check ctx.backdropBlurTempTexture.textureId == 0
+        ctx.drawBackdropBlur(rect(8, 8, 32, 32), default(CornerRadii2D[float32]), 4)
+        check ctx.backdropTexture.width == 96
+        check ctx.backdropBlurTempTexture.width == 96
         ctx.endFrame()
 
     test "an image update cannot change already batched draws":

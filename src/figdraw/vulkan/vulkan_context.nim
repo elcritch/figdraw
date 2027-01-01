@@ -631,20 +631,7 @@ proc createImageView(
 proc recreateBlurFramebuffers(ctx: VulkanContext) =
   vulkanBlurRecreateFramebuffers(ctx)
 
-proc ensureBackdropImage(ctx: VulkanContext, width, height: int32) =
-  let w = max(1'i32, width)
-  let h = max(1'i32, height)
-  let backdropFormat =
-    if ctx.targetFormat != VK_FORMAT_UNDEFINED:
-      ctx.targetFormat
-    else:
-      VK_FORMAT_B8G8R8A8_UNORM
-  if not ctx.backdropImage.isNilOrEmpty and ctx.backdropImage.view != vkNullImageView and
-      not ctx.backdropBlurTempImage.isNilOrEmpty and
-      ctx.backdropBlurTempImage.view != vkNullImageView and ctx.backdropWidth == w and
-      ctx.backdropHeight == h and ctx.backdropFormat == backdropFormat:
-    return
-
+proc destroyBackdropImages(ctx: VulkanContext) =
   if ctx.backdropBlurFramebuffer != vkNullFramebuffer:
     ctx.vk.vkDestroyFramebuffer(ctx.device, ctx.backdropBlurFramebuffer, nil)
     ctx.backdropBlurFramebuffer = vkNullFramebuffer
@@ -654,11 +641,20 @@ proc ensureBackdropImage(ctx: VulkanContext, width, height: int32) =
 
   ctx.backdropBlurTempImage = nil
   ctx.backdropImage = nil
+  ctx.backdropLayoutReady = false
+  ctx.backdropBlurTempLayoutReady = false
+  ctx.backdropWidth = 0
+  ctx.backdropHeight = 0
+  ctx.backdropFormat = VK_FORMAT_UNDEFINED
+
+proc ensureBackdropImage(ctx: VulkanContext, width, height: int32) =
+  if not ctx.backdropImage.isNilOrEmpty:
+    return
 
   let backdropAlloc = ctx.createImage(
-    width = w.uint32,
-    height = h.uint32,
-    format = backdropFormat,
+    width = width.uint32,
+    height = height.uint32,
+    format = ctx.targetFormat,
     tiling = VK_IMAGE_TILING_OPTIMAL,
     usage = VkImageUsageFlags(
       VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT or
@@ -667,9 +663,9 @@ proc ensureBackdropImage(ctx: VulkanContext, width, height: int32) =
     properties = VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
   )
   let backdropTempAlloc = ctx.createImage(
-    width = w.uint32,
-    height = h.uint32,
-    format = backdropFormat,
+    width = width.uint32,
+    height = height.uint32,
+    format = ctx.targetFormat,
     tiling = VK_IMAGE_TILING_OPTIMAL,
     usage = VkImageUsageFlags(
       VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
@@ -678,12 +674,14 @@ proc ensureBackdropImage(ctx: VulkanContext, width, height: int32) =
   )
   ctx.backdropImage = backdropAlloc
   ctx.backdropBlurTempImage = backdropTempAlloc
-  ctx.backdropLayoutReady = false
-  ctx.backdropBlurTempLayoutReady = false
-  ctx.backdropWidth = w
-  ctx.backdropHeight = h
-  ctx.backdropFormat = backdropFormat
-  ctx.recreateBlurFramebuffers()
+  ctx.backdropWidth = width
+  ctx.backdropHeight = height
+  ctx.backdropFormat = ctx.targetFormat
+  try:
+    ctx.recreateBlurFramebuffers()
+  except:
+    ctx.destroyBackdropImages()
+    raise
 
 proc fullFrameRect(ctx: VulkanContext): Rect =
   rect(0.0'f32, 0.0'f32, ctx.frameSize.x, ctx.frameSize.y)
@@ -800,12 +798,7 @@ proc ensureOpacityTarget(ctx: VulkanContext, depth: int) =
 
 proc destroyPipelineObjects(ctx: VulkanContext) =
   ctx.destroyOpacityTargets()
-  if ctx.backdropBlurFramebuffer != vkNullFramebuffer:
-    ctx.vk.vkDestroyFramebuffer(ctx.device, ctx.backdropBlurFramebuffer, nil)
-    ctx.backdropBlurFramebuffer = vkNullFramebuffer
-  if ctx.backdropBlurTempFramebuffer != vkNullFramebuffer:
-    ctx.vk.vkDestroyFramebuffer(ctx.device, ctx.backdropBlurTempFramebuffer, nil)
-    ctx.backdropBlurTempFramebuffer = vkNullFramebuffer
+  ctx.destroyBackdropImages()
 
   if ctx.blurPipeline != vkNullPipeline:
     ctx.vk.vkDestroyPipeline(ctx.device, ctx.blurPipeline, nil)
@@ -851,11 +844,9 @@ proc updateDescriptorSet(ctx: VulkanContext, vsUpload, fsUpload: VulkanUpload) =
   )
   var backdropImageInfo = newVkDescriptorImageInfo(
     sampler = ctx.atlasSampler,
+    # The shader needs a valid binding before the first backdrop copy as well.
     imageView =
-      if not ctx.backdropImage.isNilOrEmpty:
-        ctx.backdropImage.view
-      else:
-        ctx.atlasImage.view,
+      if ctx.backdropLayoutReady: ctx.backdropImage.view else: ctx.atlasImage.view,
     imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
   )
 
@@ -4192,7 +4183,12 @@ proc beginFrame*(
       ctx.destroyOpacityTargets()
       break
   ctx.destroyRetiredSwapchains(onlyCompleted = true)
-  ctx.ensureBackdropImage(ctx.targetExtent.width.int32, ctx.targetExtent.height.int32)
+  if not ctx.backdropImage.isNilOrEmpty and (
+    ctx.backdropWidth != ctx.targetExtent.width.int32 or
+    ctx.backdropHeight != ctx.targetExtent.height.int32 or
+    ctx.backdropFormat != ctx.targetFormat
+  ):
+    ctx.destroyBackdropImages()
 
   if not ctx.usesDmabuf() and not ctx.acquireSwapchainImage():
     return
@@ -4203,38 +4199,6 @@ proc beginFrame*(
   let beginInfo = newVkCommandBufferBeginInfo(pInheritanceInfo = nil)
   checkVkResult ctx.vk.vkBeginCommandBuffer(ctx.commandBuffer, beginInfo.addr)
   ctx.commandRecording = true
-  if not ctx.backdropLayoutReady:
-    # The main shader statically references this descriptor even before the
-    # first blur. Keep its declared layout valid for ordinary draws as well.
-    var barrier = VkImageMemoryBarrier(
-      sType: VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-      dstAccessMask: VkAccessFlags(VK_ACCESS_SHADER_READ_BIT),
-      oldLayout: VK_IMAGE_LAYOUT_UNDEFINED,
-      newLayout: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-      srcQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-      dstQueueFamilyIndex: VK_QUEUE_FAMILY_IGNORED,
-      image: ctx.backdropImage.handle,
-      subresourceRange: newVkImageSubresourceRange(
-        aspectMask = VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
-        baseMipLevel = 0,
-        levelCount = 1,
-        baseArrayLayer = 0,
-        layerCount = 1,
-      ),
-    )
-    ctx.vk.vkCmdPipelineBarrier(
-      ctx.commandBuffer,
-      VkPipelineStageFlags(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT),
-      VkPipelineStageFlags(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT),
-      0.VkDependencyFlags,
-      0,
-      nil,
-      0,
-      nil,
-      1,
-      barrier.addr,
-    )
-    ctx.backdropLayoutReady = true
   let colorStage = VkPipelineStageFlags(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT)
   let colorAccess = VkAccessFlags(
     VK_ACCESS_COLOR_ATTACHMENT_READ_BIT or VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT
