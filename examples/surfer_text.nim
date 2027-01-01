@@ -19,55 +19,6 @@ const FontName {.strdefine: "figdraw.defaultfont".}: string = "Ubuntu.ttf"
 const RunOnce {.booldefine: "figdraw.runOnce".}: bool = false
 const MonoFontSize = 12.0'f32
 
-type TextSubpixelMode = enum
-  tsmOff
-  tsmUvShift
-  tsmGlyphVariants
-
-proc subpixelModeDescription(mode: TextSubpixelMode): string =
-  case mode
-  of tsmOff: "off"
-  of tsmUvShift: "uv shift"
-  of tsmGlyphVariants: "glyph variants"
-
-proc textStatusLine(mode: TextSubpixelMode, lcdFilteringEnabled: bool): string =
-  let lcdMode = if lcdFilteringEnabled: "on" else: "off"
-  "LCD: " & lcdMode & ", subpixel: " & subpixelModeDescription(mode)
-
-proc applyTextSampling[BackendState](
-    renderer: FigRenderer[BackendState],
-    mode: TextSubpixelMode,
-    lcdFilteringEnabled: bool,
-) =
-  renderer.setTextLcdFiltering(lcdFilteringEnabled)
-  case mode
-  of tsmOff:
-    renderer.setTextSubpixelPositioning(false)
-    renderer.setTextSubpixelGlyphVariants(false)
-  of tsmUvShift:
-    renderer.setTextSubpixelPositioning(true)
-    renderer.setTextSubpixelGlyphVariants(false)
-  of tsmGlyphVariants:
-    renderer.setTextSubpixelPositioning(true)
-    renderer.setTextSubpixelGlyphVariants(true)
-
-proc detectTextSubpixelMode[BackendState](
-    renderer: FigRenderer[BackendState]
-): TextSubpixelMode =
-  let
-    subpixel = renderer.textSubpixelPositioning()
-    glyphVariants = renderer.textSubpixelGlyphVariants()
-  if subpixel:
-    if glyphVariants:
-      return tsmGlyphVariants
-    return tsmUvShift
-  tsmOff
-
-proc detectLcdFilteringEnabled[BackendState](
-    renderer: FigRenderer[BackendState]
-): bool =
-  renderer.textLcdFiltering()
-
 proc findPhraseRange(text, phrase: string): Slice[int16] =
   let startByte = text.find(phrase)
   if startByte < 0:
@@ -92,7 +43,7 @@ proc buildBodyTextLayout*(
     uiFont: FigFont, textRect: Rect, modeLine: string
 ): tuple[layout: GlyphArrangement, highlightRange: Slice[int16]] =
   let text =
-    "Mode: " & modeLine & " (G/U/V: subpixel, L: LCD)\n\n" & "FigDraw text demo\n\n" &
+    "Mode: " & modeLine & "\n\n" & "FigDraw text demo\n\n" &
     "This example uses `src/figdraw/common/fontutils.nim` typesetting + glyph caching,\n" &
     "then renders glyph atlas sprites via the active renderer backend.\n"
   let highlightRange = findPhraseRange(text, "renders glyph atlas sprites")
@@ -422,14 +373,15 @@ proc main() {.inline.} =
   app.initialize()
   app.createWindow(size, Renderer.Vulkan)
 
-  var
-    textSubpixelMode = tsmOff
-    lcdFilteringEnabled = true
-
   proc redraw() =
     renderer.beginFrame()
 
-    let modeLine = textStatusLine(textSubpixelMode, lcdFilteringEnabled)
+    let
+      lcdMode = if renderer.textLcdFiltering(): "on" else: "off"
+      variants =
+        renderer.textSubpixelPositioning() and renderer.textSubpixelGlyphVariants()
+      subpixelMode = if variants: "glyph variants" else: "off"
+      modeLine = "LCD: " & lcdMode & ", subpixel: " & subpixelMode
     var renders = makeRenderTree(
       app.windowSize.x.float32, app.windowSize.y.float32, uiFont, monoFont, modeLine
     )

@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- Remove fractional atlas sampling for text on OpenGL and Vulkan. For
+  subpixel positioning, enable both `setTextSubpixelPositioning` and
+  `setTextSubpixelGlyphVariants`. Otherwise glyphs snap to device pixels.
+  Custom backends can drop `setTextSubpixelShift`.
+
 ## 0.55.3
 
 - Shared-library clients can import SVG resource and font handle declarations

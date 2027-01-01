@@ -7,7 +7,6 @@ in vec4 sdfParams;
 in vec4 sdfRadii;
 in float sdfMode;
 in vec2 sdfFactors;
-in float subpixelShift;
 
 uniform vec2 windowFrame;
 uniform sampler2D atlasTex;

@@ -18,7 +18,6 @@ when UseVulkanBackend:
       ctx.setTextLcdFilteringEnabled(true)
       ctx.setTextSubpixelPositioningEnabled(true)
       ctx.setTextSubpixelGlyphVariantsEnabled(true)
-      ctx.setTextSubpixelShift(0.42'f32)
 
       check ctx.textLcdFilteringEnabled() == true
       check ctx.textSubpixelPositioningEnabled() == true

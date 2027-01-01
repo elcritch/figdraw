@@ -1626,10 +1626,11 @@ Equivalent env vars (read at renderer initialization):
 - `FIGDRAW_TEXT_SUBPIXEL_POSITIONING=1`
 - `FIGDRAW_TEXT_SUBPIXEL_GLYPH_VARIANTS=1`
 
-When subpixel positioning is enabled, glyph-variant mode switches from UV-shift
-sampling to pre-baked 10-step glyph variants for A/B comparison.
-
-These are implemented for OpenGL and Vulkan backends. Other backends ignore them for now.
+On OpenGL and Vulkan, enable both subpixel positioning and glyph variants
+to select one of ten horizontal offsets per pixel. FigDraw rasterizes and
+caches each variant on demand. With either flag off, axis-aligned text
+snaps to the nearest device pixel. Fully hinted glyphs skip variants.
+LCD filtering works independently. Other backends ignore these flags.
 
 LCD filtering renders text for the subpixels of an LCD panel. FigDraw draws
 each glyph's coverage at three times the horizontal resolution, filters it

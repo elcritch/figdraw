@@ -168,7 +168,7 @@ suite "text pixel snapping":
           check blackBottom >= 0
           check redBottom == blackBottom
 
-    test "fully hinted glyphs snap fractional rows and columns in both subpixel modes":
+    test "fully hinted glyphs snap fractional rows and columns with or without variants":
       let originalHinting = textHinting()
       defer:
         setTextHinting(originalHinting)

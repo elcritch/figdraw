@@ -13,13 +13,11 @@ const MonoFontSize = 12.0'f32
 
 type TextSubpixelMode = enum
   tsmOff
-  tsmUvShift
   tsmGlyphVariants
 
 proc subpixelModeDescription(mode: TextSubpixelMode): string =
   case mode
   of tsmOff: "off"
-  of tsmUvShift: "uv shift"
   of tsmGlyphVariants: "glyph variants"
 
 proc textStatusLine(mode: TextSubpixelMode, lcdFilteringEnabled: bool): string =
@@ -32,28 +30,16 @@ proc applyTextSampling[BackendState](
     lcdFilteringEnabled: bool,
 ) =
   renderer.setTextLcdFiltering(lcdFilteringEnabled)
-  case mode
-  of tsmOff:
-    renderer.setTextSubpixelPositioning(false)
-    renderer.setTextSubpixelGlyphVariants(false)
-  of tsmUvShift:
-    renderer.setTextSubpixelPositioning(true)
-    renderer.setTextSubpixelGlyphVariants(false)
-  of tsmGlyphVariants:
-    renderer.setTextSubpixelPositioning(true)
-    renderer.setTextSubpixelGlyphVariants(true)
+  renderer.setTextSubpixelPositioning(mode == tsmGlyphVariants)
+  renderer.setTextSubpixelGlyphVariants(mode == tsmGlyphVariants)
 
 proc detectTextSubpixelMode[BackendState](
     renderer: FigRenderer[BackendState]
 ): TextSubpixelMode =
-  let
-    subpixel = renderer.textSubpixelPositioning()
-    glyphVariants = renderer.textSubpixelGlyphVariants()
-  if subpixel:
-    if glyphVariants:
-      return tsmGlyphVariants
-    return tsmUvShift
-  tsmOff
+  if renderer.textSubpixelPositioning() and renderer.textSubpixelGlyphVariants():
+    tsmGlyphVariants
+  else:
+    tsmOff
 
 proc detectLcdFilteringEnabled[BackendState](
     renderer: FigRenderer[BackendState]
@@ -84,7 +70,8 @@ proc buildBodyTextLayout*(
     uiFont: FigFont, textRect: Rect, modeLine: string
 ): tuple[layout: GlyphArrangement, highlightRange: Slice[int16]] =
   let text =
-    "Mode: " & modeLine & " (G/U/V: subpixel, L: LCD)\n\n" & "FigDraw text demo\n\n" &
+    "Mode: " & modeLine & " (G standard, V variants, L LCD)\n\n" &
+    "FigDraw text demo\n\n" &
     "This example uses `src/figdraw/common/fontutils.nim` typesetting + glyph caching,\n" &
     "then renders glyph atlas sprites via the active renderer backend.\n"
   let highlightRange = findPhraseRange(text, "renders glyph atlas sprites")
@@ -463,10 +450,6 @@ when isMainModule:
     onKey: proc(e: KeyEvent) =
       if e.pressed and e.key == Key.g:
         textSubpixelMode = tsmOff
-        renderer.applyTextSampling(textSubpixelMode, lcdFilteringEnabled)
-        echo "text mode: ", textStatusLine(textSubpixelMode, lcdFilteringEnabled)
-      elif e.pressed and e.key == Key.u:
-        textSubpixelMode = tsmUvShift
         renderer.applyTextSampling(textSubpixelMode, lcdFilteringEnabled)
         echo "text mode: ", textStatusLine(textSubpixelMode, lcdFilteringEnabled)
       elif e.pressed and e.key == Key.v:

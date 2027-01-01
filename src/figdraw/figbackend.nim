@@ -752,9 +752,6 @@ method setTextSubpixelGlyphVariantsEnabled*(
 ) {.base.} =
   discard
 
-method setTextSubpixelShift*(impl: BackendContext, shift: float32) {.base.} =
-  discard
-
 when UseMetalBackend:
   method metalDevice*(impl: BackendContext): MTLDevice {.base.} =
     nil

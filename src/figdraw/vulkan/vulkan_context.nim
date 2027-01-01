@@ -153,7 +153,6 @@ type
     textLcdFilteringEnabled: bool
     textSubpixelPositioningEnabled: bool
     textSubpixelGlyphVariantsEnabled: bool
-    textSubpixelShift: float32
 
     positions: seq[float32]
     colors: seq[uint8]
@@ -2623,11 +2622,6 @@ func encodeSdfMode(
     mode.int + (if elliptical: SdfEllipseFlag else: 0) + fillMode * SdfFillModeShift
   when SdfModeData is float32: packed.float32 else: packed.uint16
 
-proc activeTextSubpixelShift(ctx: VulkanContext): float32 =
-  if not ctx.textSubpixelPositioningEnabled:
-    return 0.0'f32
-  max(0.0'f32, min(ctx.textSubpixelShift, 0.999'f32))
-
 func `*`*(m: Mat4, v: Vec2): Vec2 =
   (m * vec3(v.x, v.y, 0.0)).xy
 
@@ -3070,12 +3064,6 @@ proc drawUvRect(ctx: VulkanContext, at, to: Vec2, uvAt, uvTo: Vec2, color: Color
   ctx.checkBatch()
   assert ctx.quadCount < ctx.maxQuads
 
-  let uvShift =
-    if ctx.atlasSize > 0:
-      ctx.activeTextSubpixelShift() / ctx.atlasSize.float32
-    else:
-      0.0'f32
-
   let
     posQuad = [
       ctx.mat * vec2(at.x, to.y),
@@ -3084,10 +3072,10 @@ proc drawUvRect(ctx: VulkanContext, at, to: Vec2, uvAt, uvTo: Vec2, color: Color
       ctx.mat * vec2(at.x, at.y),
     ]
     uvQuad = [
-      vec2(uvAt.x - uvShift, uvTo.y),
-      vec2(uvTo.x - uvShift, uvTo.y),
-      vec2(uvTo.x - uvShift, uvAt.y),
-      vec2(uvAt.x - uvShift, uvAt.y),
+      vec2(uvAt.x, uvTo.y),
+      vec2(uvTo.x, uvTo.y),
+      vec2(uvTo.x, uvAt.y),
+      vec2(uvAt.x, uvAt.y),
     ]
 
   let offset = ctx.quadCount * 4
@@ -3148,12 +3136,6 @@ proc drawUvRect(
   ctx.checkBatch()
   assert ctx.quadCount < ctx.maxQuads
 
-  let uvShift =
-    if ctx.atlasSize > 0:
-      ctx.activeTextSubpixelShift() / ctx.atlasSize.float32
-    else:
-      0.0'f32
-
   let
     posQuad = [
       ctx.mat * vec2(at.x, to.y),
@@ -3162,10 +3144,10 @@ proc drawUvRect(
       ctx.mat * vec2(at.x, at.y),
     ]
     uvQuad = [
-      vec2(uvAt.x - uvShift, uvTo.y),
-      vec2(uvTo.x - uvShift, uvTo.y),
-      vec2(uvTo.x - uvShift, uvAt.y),
-      vec2(uvAt.x - uvShift, uvAt.y),
+      vec2(uvAt.x, uvTo.y),
+      vec2(uvTo.x, uvTo.y),
+      vec2(uvTo.x, uvAt.y),
+      vec2(uvAt.x, uvAt.y),
     ]
 
   let offset = ctx.quadCount * 4
@@ -3275,17 +3257,14 @@ method endOpacityGroup*(ctx: VulkanContext) =
   ctx.compositeImage = ctx.opacityTargets[depth].image
   let savedMat = ctx.mat
   let savedProj = ctx.proj
-  let savedShift = ctx.textSubpixelShift
   ctx.mat = mat4()
   ctx.proj = ortho[float32](0, ctx.frameSize.x, ctx.frameSize.y, 0, -1000, 1000)
-  ctx.textSubpixelShift = 0
   ctx.drawUvRect(
     vec2(0, 0), ctx.frameSize, vec2(0, 0), vec2(1, 1), color(1, 1, 1, group.opacity)
   )
   ctx.flush()
   ctx.mat = savedMat
   ctx.proj = savedProj
-  ctx.textSubpixelShift = savedShift
   ctx.compositeImage = nil
 
 proc tryGetImageRect(ctx: VulkanContext, imageId: Hash, rect: var Rect): bool =
@@ -4620,7 +4599,6 @@ proc newContext*(
   result.textLcdFilteringEnabled = false
   result.textSubpixelPositioningEnabled = false
   result.textSubpixelGlyphVariantsEnabled = false
-  result.textSubpixelShift = 0.0'f32
   result.atlasPixels = newImage(atlasSize, atlasSize)
   result.atlasPixels.fill(rgba(0, 0, 0, 0))
   result.atlasDirty = true
@@ -5052,6 +5030,3 @@ method textSubpixelGlyphVariantsEnabled*(ctx: VulkanContext): bool =
 
 method setTextSubpixelGlyphVariantsEnabled*(ctx: VulkanContext, enabled: bool) =
   ctx.textSubpixelGlyphVariantsEnabled = enabled
-
-method setTextSubpixelShift*(ctx: VulkanContext, shift: float32) =
-  ctx.textSubpixelShift = shift

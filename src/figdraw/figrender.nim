@@ -559,9 +559,8 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
   let
     lcdFiltering = ctx.textLcdFilteringEnabled() and ctx.supportsLcdText()
     lcdLayout = textLcdLayout()
-    subpixelPositioning = ctx.textSubpixelPositioningEnabled()
-    glyphVariantSubpixelPositioning =
-      subpixelPositioning and ctx.textSubpixelGlyphVariantsEnabled()
+    useGlyphVariants =
+      ctx.textSubpixelPositioningEnabled() and ctx.textSubpixelGlyphVariantsEnabled()
 
   ctx.saveTransform()
   block:
@@ -605,19 +604,14 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
 
       var
         glyphPos = glyphLocalPos(glyph.pos, glyph.descent) + glyph.imageOffset.scaled()
-        subpixelShift = 0.0'f32
         subpixelVariant = 0
       when figdrawTextBackend == "harfnim":
         let snapBaseline = snap.aligned and glyph.lightHinted
         if snapBaseline:
           # Glyphs on the same baseline can have different bitmap origins.
           glyphPos.y = glyph.pos.y.scaled()
-      if subpixelPositioning and not glyph.hasFullHinting():
-        let fractionalX = snap.snapGlyph(glyphPos)
-        if glyphVariantSubpixelPositioning:
-          subpixelVariant = toGlyphVariantSubpixelStep(fractionalX)
-        else:
-          subpixelShift = fractionalX
+      if useGlyphVariants and not glyph.hasFullHinting():
+        subpixelVariant = toGlyphVariantSubpixelStep(snap.snapGlyph(glyphPos))
       else:
         snap.roundGlyph(glyphPos)
       when figdrawTextBackend == "harfnim":
@@ -628,7 +622,6 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
 
       let glyphId = glyph.glyphImageHash(lcdFiltering, lcdLayout, subpixelVariant)
 
-      ctx.setTextSubpixelShift(subpixelShift)
       if glyphId notin ctx.entries:
         let img = glyph.generateGlyphWithLcdLayout(
           lcdFiltering, lcdLayout, subpixelVariant, force = true, upload = false
@@ -639,13 +632,9 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         if glyphId notin ctx.entries:
           debug "missing glyph image in context",
             glyphId = glyphId, glyphRune = $glyph.rune, glyphRuneRepr = repr(glyph.rune)
-          ctx.setTextSubpixelShift(0.0'f32)
           continue
 
       ctx.drawGlyphImage(glyphId, glyphPos, glyph.fill.gradientColors())
-      if subpixelPositioning:
-        ctx.setTextSubpixelShift(0.0'f32)
-  ctx.setTextSubpixelShift(0.0'f32)
   ctx.restoreTransform()
 
 import macros except `$`

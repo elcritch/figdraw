@@ -1,6 +1,7 @@
-import std/[tables, unittest]
+import std/[hashes, tables, unittest]
 
 import figdraw/commons
+import figdraw/common/[fontglyphs, fonttypes]
 import figdraw/figrender
 import figdraw/fignodes
 
@@ -8,6 +9,9 @@ type RecordingBackend = ref object of BackendContext
   mat: Mat4
   mats: seq[Mat4]
   draws: seq[Rect]
+  glyphDraws: seq[(Hash, Vec2)]
+  atlas: Table[Hash, Rect]
+  positioning, variants: bool
   sdfModes: seq[SdfMode]
   sdfRadii: seq[CornerRadii2D[float32]]
   backdropRadii: seq[CornerRadii2D[float32]]
@@ -81,6 +85,23 @@ method drawBackdropBlur*(
   discard blurRadius
   ctx.backdropRadii.add radii
 
+method entriesPtr*(ctx: RecordingBackend): ptr Table[Hash, Rect] =
+  addr ctx.atlas
+
+method textSubpixelPositioningEnabled*(ctx: RecordingBackend): bool =
+  ctx.positioning
+
+method textSubpixelGlyphVariantsEnabled*(ctx: RecordingBackend): bool =
+  ctx.variants
+
+method transformPoint*(ctx: RecordingBackend, point: Vec2): Vec2 =
+  (ctx.mat * vec3(point.x, point.y, 0.0'f32)).xy
+
+method drawGlyphImage*(
+    ctx: RecordingBackend, path: Hash, pos: Vec2, colors: array[4, ColorRGBA]
+) =
+  ctx.glyphDraws.add (path, ctx.transformPoint(pos))
+
 method translate*(ctx: RecordingBackend, v: Vec2) =
   ctx.mat = ctx.mat * translate(vec3(v))
 
@@ -142,6 +163,41 @@ proc renderedDrawableDraws(
   let ctx = newRecordingBackend()
   ctx.renderRoot(renders)
   result = ctx.draws
+
+suite "text sampling":
+  test "fractional origins round to the nearest pixel unless glyph variants are active":
+    let originalScale = figUiScale()
+    defer:
+      setFigUiScale(originalScale)
+    setFigUiScale(1)
+    let layout = initGlyphArrangement(
+      FigTextLayout(arrangedGlyphs: @[ArrangedGlyph(hinting: TextHinting.None)]),
+      spans = @[0 .. 0],
+      fonts = @[GlyphFont()],
+    )
+    var renders = newRenders()
+    discard renders.addRoot(
+      0.ZLevel,
+      Fig(kind: nkText, screenBox: rect(10.75, 12.25, 30, 30), textLayout: layout),
+    )
+    let ctx = newRecordingBackend()
+    var standard, variant: Hash
+    for glyph in layout.glyphs():
+      standard = glyph.hash()
+      variant = glyph.hash(subpixelVariant = 7)
+    require standard != variant
+    ctx.atlas[standard] = rect(0, 0, 1, 1)
+    ctx.atlas[variant] = rect(0, 0, 1, 1)
+    for positioning in [false, true]:
+      for variants in [false, true]:
+        ctx.positioning = positioning
+        ctx.variants = variants
+        ctx.glyphDraws.setLen(0)
+        ctx.renderRoot(renders)
+        if positioning and variants:
+          check ctx.glyphDraws == @[(variant, vec2(10, 12))]
+        else:
+          check ctx.glyphDraws == @[(standard, vec2(11, 12))]
 
 suite "nkTransform render behavior":
   test "passes elliptical rectangle corner axes to the backend":
