@@ -37,7 +37,8 @@ proc clearGlyphRasterTypefaceCache*(typefaceId: TypefaceId) =
   else:
     discard
 
-type GlyphPosition* = ref object ## Represents a glyph position after typesetting.
+type GlyphPositionValue* = object
+  ## Render-time glyph data with no per-glyph heap allocation.
   rasterBackend*: GlyphRasterBackend ## Rasterizer retained from the layout.
   fontId*: FontId
   glyphId*: FontGlyphId
@@ -54,8 +55,11 @@ type GlyphPosition* = ref object ## Represents a glyph position after typesettin
   lineHeight*: float32
   fill*: Fill
 
+type GlyphPosition* = ref GlyphPositionValue
+  ## Independently retained glyph returned by glyphs().
+
 proc glyphImageHash*(
-    glyph: GlyphPosition, lcdFiltering: bool, lcdLayout: TextLcdLayout
+    glyph: GlyphPositionValue, lcdFiltering: bool, lcdLayout: TextLcdLayout
 ): Hash {.inline.} =
   ## Computes the atlas key for a captured LCD layout.
   let raster = effectiveGlyphRaster(glyph.rasterBackend)
@@ -66,6 +70,11 @@ proc glyphImageHash*(
     result = result !& hash(glyph.hinting)
   if lcdFiltering or raster == GlyphRasterBackend.Harfnim:
     result = !$result
+
+proc glyphImageHash*(
+    glyph: GlyphPosition, lcdFiltering: bool, lcdLayout: TextLcdLayout
+): Hash {.inline.} =
+  glyph[].glyphImageHash(lcdFiltering, lcdLayout)
 
 proc hash*(glyph: GlyphPosition, lcdFiltering = false): Hash {.inline.} =
   glyph.glyphImageHash(lcdFiltering, textLcdLayout())
@@ -79,7 +88,7 @@ proc lcdImagePadding*(lcdFiltering: bool): float32 =
     if lcdFiltering: lcdPadding.float32 else: 0.0'f32
 
 proc generateGlyphWithLcdLayout*(
-    glyph: GlyphPosition,
+    glyph: GlyphPositionValue,
     lcdFiltering: bool,
     lcdLayout: TextLcdLayout,
     force = false,
@@ -124,6 +133,15 @@ proc generateGlyphWithLcdLayout*(
     upload = upload,
     lcdLayout = lcdLayout,
   )
+
+proc generateGlyphWithLcdLayout*(
+    glyph: GlyphPosition,
+    lcdFiltering: bool,
+    lcdLayout: TextLcdLayout,
+    force = false,
+    upload = true,
+): Image {.discardable, inline.} =
+  glyph[].generateGlyphWithLcdLayout(lcdFiltering, lcdLayout, force, upload)
 
 proc generateGlyph*(
     glyph: GlyphPosition, lcdFiltering = false, force = false, upload = true
@@ -205,9 +223,12 @@ proc buildArrangedGlyphs*(
     initArrangementRunes(runes), positions, selectionRects, spans, fonts
   )
 
-iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
+iterator glyphValues*(arrangement: GlyphArrangement): GlyphPositionValue =
+  ## Visit positioned glyphs in visual order, borrowing the layout for the scan.
   var idx = 0
-  let arrangedGlyphCount = arrangement.glyphCount()
+  let
+    arrangedGlyphCount = arrangement.glyphCount()
+    hasRecords = arrangement.isGlyphView() or arrangement.arrangedGlyphs.len > 0
 
   block:
     # Index the spans: `for` over a boxed field copies the whole seq.
@@ -228,7 +249,7 @@ iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
           fill(rgba(0, 0, 0, 255))
       while idx < arrangedGlyphCount and idx in span:
         let arranged =
-          if arrangement.isGlyphView() or arrangement.arrangedGlyphs.len > 0:
+          if hasRecords:
             arrangement.arrangedGlyph(idx)
           else:
             let rune = arrangement.runes[idx]
@@ -249,7 +270,7 @@ iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
         # the baseline offset needed to convert to glyph image top-left.
         let descent = gfont.descentAdj
 
-        yield GlyphPosition(
+        yield GlyphPositionValue(
           rasterBackend: arranged.rasterBackend,
           fontId: arranged.fontId,
           glyphId: arranged.glyphId,
@@ -269,6 +290,14 @@ iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
 
         idx.inc()
 
+iterator glyphs*(arrangement: GlyphArrangement): GlyphPosition =
+  ## Each returned reference can be retained independently.
+  for value in arrangement.glyphValues():
+    var glyph: GlyphPosition
+    new(glyph)
+    glyph[] = value
+    yield glyph
+
 proc generateGlyphImages*(arrangement: GlyphArrangement, lcdFiltering = false) =
   ## returns Glyph's hash, will generate glyph if needed
   ##
@@ -277,7 +306,7 @@ proc generateGlyphImages*(arrangement: GlyphArrangement, lcdFiltering = false) =
   ## so that the renderer doesn't need to figure out adjustments
 
   let lcdLayout = textLcdLayout()
-  for glyph in arrangement.glyphs():
+  for glyph in arrangement.glyphValues():
     glyph.generateGlyphWithLcdLayout(lcdFiltering, lcdLayout)
 
 proc matchesDisplayRunes(source: Utf8Runes, display: openArray[Rune]): bool =

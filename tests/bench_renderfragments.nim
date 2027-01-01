@@ -124,7 +124,7 @@ proc isolateGlyphArrangement(layout: GlyphArrangement): GlyphArrangement =
   if layout.isGlyphView():
     return
   result.sourceRunes = layout.sourceRunes.copyUtf8Runes()
-  result.arrangedGlyphs = layout.arrangedGlyphs.isolateSequence()
+  result.arrangedGlyphs = @(layout.arrangedGlyphs)
   if layout.sourceRunes.sameUtf8Runes(layout.runes):
     result.runes = result.sourceRunes
   else:

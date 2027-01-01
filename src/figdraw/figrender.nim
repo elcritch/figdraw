@@ -553,7 +553,7 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
     # be drawn between pixels.
     let snap = ctx.deviceGlyphSnap()
 
-    for glyph in node.textLayout.glyphs():
+    for glyph in node.textLayout.glyphValues():
       if glyph.isWhitespace:
         continue
 
@@ -2085,7 +2085,7 @@ proc renderRoot*[Input: RenderInput](
       for root in nodes.roots(zlvl):
         ctx.render(nodes, root)
   else:
-    for zlvl, _ in nodes.pairs():
+    for zlvl in nodes.layers.keys():
       for root in nodes.roots(zlvl):
         ctx.render(nodes, root)
 

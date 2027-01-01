@@ -19,11 +19,9 @@ proc calcMinMaxContent*(
     maxX = -float32.high
     maxY = -float32.high
 
-  let glyphCount =
-    if textLayout.arrangedGlyphs.len > 0:
-      textLayout.arrangedGlyphs.len
-    else:
-      textLayout.runes.len
+  let
+    recordCount = textLayout.arrangedGlyphs.len
+    glyphCount = if recordCount > 0: recordCount else: textLayout.runes.len
 
   let spanCount = min(textLayout.spans.len, textLayout.fonts.len)
   var orderedSpans = true
@@ -34,18 +32,14 @@ proc calcMinMaxContent*(
   var spanIndex = 0
 
   for idx in 0 ..< glyphCount:
-    let glyphRect =
-      if textLayout.arrangedGlyphs.len > 0:
-        textLayout.arrangedGlyphs[idx].rect
+    let (glyphRect, glyphRune) =
+      if recordCount > 0:
+        let glyph = textLayout.arrangedGlyphs[idx]
+        (glyph.rect, glyph.rune)
       elif idx < textLayout.selectionRects.len:
-        textLayout.selectionRects[idx]
+        (textLayout.selectionRects[idx], textLayout.runes[idx])
       else:
-        rect(0, 0, 0, 0)
-    let glyphRune =
-      if textLayout.arrangedGlyphs.len > 0:
-        textLayout.arrangedGlyphs[idx].rune
-      else:
-        textLayout.runes[idx]
+        (rect(0, 0, 0, 0), textLayout.runes[idx])
 
     maxWidth += glyphRect.w
     minX = min(minX, glyphRect.x)
