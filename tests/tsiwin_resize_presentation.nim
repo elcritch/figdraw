@@ -13,6 +13,15 @@ when defined(macosx) and (UseMetalBackend or UseVulkanBackend):
   import darwin/objc/runtime
   import darwin/quartz_core/calayer
 
+  when UseMetalBackend:
+    import std/importutils
+    import metalx/objc_owned
+    from metalx/metal import MTLDrawable
+
+    proc objc_initWeak(location: ptr pointer, value: pointer): pointer {.importc, cdecl.}
+    proc objc_loadWeak(location: ptr pointer): pointer {.importc, cdecl.}
+    proc objc_destroyWeak(location: ptr pointer) {.importc, cdecl.}
+
   proc layerContentsPlacement(
     view: NSView
   ): NSInteger {.objc: "layerContentsPlacement".}
@@ -76,6 +85,23 @@ when defined(macosx) and UseMetalBackend and UseOpenGlFallback:
     raise newException(ValueError, "Metal frame failed")
 
 suite "siwin resize presentation":
+  when defined(macosx) and UseMetalBackend:
+    test "dropping a deferred presentation releases its drawable":
+      privateAccess(SiwinDeferredPresent)
+      var weakDrawable: pointer
+      withAutoreleasePool:
+        # An NSObject is sufficient to check retain/release ownership. The
+        # deferred presentation is discarded without sending Metal messages.
+        let drawable = NSObject.alloc().init()
+        discard objc_initWeak(addr weakDrawable, cast[pointer](drawable))
+        defer:
+          objc_destroyWeak(addr weakDrawable)
+        block:
+          var present: SiwinDeferredPresent
+          present.drawable.resetRetained(cast[MTLDrawable](drawable))
+          check not present.isEmpty()
+        check objc_loadWeak(addr weakDrawable).isNil
+
   when defined(macosx) and UseMetalBackend and UseOpenGlFallback:
     test "offscreen Metal failure without a current OpenGL context":
       NSOpenGLContext.clearCurrentContext()

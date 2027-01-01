@@ -567,6 +567,13 @@ type
     when UseMetalBackend and defined(macosx):
       drawable: ObjcOwned[MTLDrawable]
 
+when UseMetalBackend and defined(macosx):
+  proc `=destroy`*(present: var SiwinDeferredPresent) {.gcsafe, raises: [].} =
+    # Nim 2.4.4's incremental backend can synthesize an empty destructor for
+    # ObjcOwned[MTLDrawable]. Release the retained drawable explicitly.
+    {.cast(gcsafe), cast(raises: []).}:
+      present.drawable.clear()
+
 when defined(macosx) and not defined(ios):
   proc setOpaque(window: NSWindow, opaque: BOOL) {.objc: "setOpaque:".}
 
@@ -1133,10 +1140,9 @@ when UseMetalBackend and defined(macosx):
     frame: SiwinDeferredPresent
 
   proc `=destroy`(value: var MetalResizeFrame) {.gcsafe, raises: [].} =
-    # These destructors only call the Objective-C runtime to release retains.
+    `=destroy`(value.frame)
     {.cast(gcsafe), cast(raises: []).}:
-      `=destroy`(value.frame.drawable)
-      `=destroy`(value.layer)
+      value.layer.clear()
 
   proc presentResizeFrame(value: var MetalResizeFrame) {.nimcall.} =
     MetalLayerHandle(layer: value.layer.borrow()).presentWithTransaction(
