@@ -49,14 +49,10 @@ suite "siwin redraw":
           check renderer.backendName() == backendName(renderer.backendKind())
 
           for enabled in [false, true, false]:
-            # Metal stores desired flags for fallback, but has no active text toggles.
+            # Metal stores the desired LCD setting for fallback.
             let expected = enabled and renderer.backendKind() != rbMetal
             figdraw_native_abi.setTextLcdFiltering(renderer, enabled)
-            figdraw_native_abi.setTextSubpixelPositioning(renderer, enabled)
-            figdraw_native_abi.setTextSubpixelGlyphVariants(renderer, enabled)
             check figdraw_native_abi.textLcdFiltering(renderer) == expected
-            check figdraw_native_abi.textSubpixelPositioning(renderer) == expected
-            check figdraw_native_abi.textSubpixelGlyphVariants(renderer) == expected
 
           let target = figdraw_native_abi.presentationTarget(renderer)
           figdraw_native_abi.updatePresentationTarget(target, window)
@@ -124,14 +120,8 @@ suite "siwin redraw":
         for enabled in [true, false]:
           let expected = enabled and renderer.backendKind() != rbMetal
           renderer.setTextLcdFiltering(enabled)
-          renderer.setTextSubpixelPositioning(enabled)
-          renderer.setTextSubpixelGlyphVariants(enabled)
           check renderer.textLcdFiltering() == expected
-          check renderer.textSubpixelPositioning() == expected
-          check renderer.textSubpixelGlyphVariants() == expected
           check typedRenderer.textLcdFiltering() == expected
-          check typedRenderer.textSubpixelPositioning() == expected
-          check typedRenderer.textSubpixelGlyphVariants() == expected
 
       var
         running = true

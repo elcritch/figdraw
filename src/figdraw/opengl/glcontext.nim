@@ -94,9 +94,6 @@ type OpenGlContext* = ref object of figbackend.BackendContext
   pixelate*: bool ## Makes texture look pixelated, like a pixel game.
   pixelScale*: float32 ## Multiple scaling factor.
   textLcdFilteringEnabled: bool
-  textSubpixelPositioningEnabled: bool
-  textSubpixelGlyphVariantsEnabled: bool
-  textSubpixelShift: float32
 
   # Buffer data for OpenGL
   indices: tuple[buffer: Buffer, data: seq[uint16]]
@@ -111,7 +108,6 @@ type OpenGlContext* = ref object of figbackend.BackendContext
     ## Vec4: (topRight, bottomRight, topLeft, bottomLeft)
   sdfModeAttr: tuple[buffer: Buffer, data: seq[SdfModeData]] ## SDFMode value
   sdfFactors: tuple[buffer: Buffer, data: seq[float32]] ## Vec2: (factor, spread)
-  subpixelShifts: tuple[buffer: Buffer, data: seq[float32]] ## Scalar shift in px
   rectMaskParams: tuple[buffer: Buffer, data: seq[float32]]
   rectMaskRadii: tuple[buffer: Buffer, data: seq[float32]]
   rectMaskMatX: tuple[buffer: Buffer, data: seq[float32]]
@@ -158,12 +154,10 @@ proc upload(ctx: OpenGlContext) =
   ctx.sdfRadii.buffer.count = ctx.quadCount * 4
   ctx.sdfModeAttr.buffer.count = ctx.quadCount * 4
   ctx.sdfFactors.buffer.count = ctx.quadCount * 4
-  ctx.subpixelShifts.buffer.count = ctx.quadCount * 4
   bindBufferData(ctx.sdfParams.buffer.addr, ctx.sdfParams.data[0].addr)
   bindBufferData(ctx.sdfRadii.buffer.addr, ctx.sdfRadii.data[0].addr)
   bindBufferData(ctx.sdfModeAttr.buffer.addr, ctx.sdfModeAttr.data[0].addr)
   bindBufferData(ctx.sdfFactors.buffer.addr, ctx.sdfFactors.data[0].addr)
-  bindBufferData(ctx.subpixelShifts.buffer.addr, ctx.subpixelShifts.data[0].addr)
 
 proc uploadRectMasks(ctx: OpenGlContext) =
   ctx.rectMaskParams.buffer.count = ctx.quadCount * 4
@@ -342,9 +336,6 @@ proc newContext*(
   result.pixelScale = pixelScale
   result.aaFactor = figbackend.DefaultSdfAaFactor
   result.textLcdFilteringEnabled = false
-  result.textSubpixelPositioningEnabled = false
-  result.textSubpixelGlyphVariantsEnabled = false
-  result.textSubpixelShift = 0.0'f32
 
   result.heights = newSeq[uint16](atlasSize)
   result.atlasTexture = result.createAtlasTexture(atlasSize)
@@ -434,12 +425,6 @@ proc newContext*(
   result.sdfFactors.data =
     newSeq[float32](result.sdfFactors.buffer.kind.componentCount() * maxQuads * 4)
 
-  result.subpixelShifts.buffer.componentType = cGL_FLOAT
-  result.subpixelShifts.buffer.kind = bkSCALAR
-  result.subpixelShifts.buffer.target = GL_ARRAY_BUFFER
-  result.subpixelShifts.buffer.usage = GL_STREAM_DRAW
-  result.subpixelShifts.data = newSeq[float32](maxQuads * 4)
-
   result.rectMaskParams.buffer.componentType = cGL_FLOAT
   result.rectMaskParams.buffer.kind = bkVEC4
   result.rectMaskParams.buffer.target = GL_ARRAY_BUFFER
@@ -507,7 +492,6 @@ proc newContext*(
   result.mainShader.bindAttrib("vertexSdfRadii", result.sdfRadii.buffer)
   result.mainShader.bindAttrib("vertexSdfMode", result.sdfModeAttr.buffer)
   result.mainShader.bindAttrib("vertexSdfFactors", result.sdfFactors.buffer)
-  result.mainShader.bindAttrib("vertexSubpixelShift", result.subpixelShifts.buffer)
 
   # Main shader with per-vertex fast rect masks.
   glGenVertexArrays(1, result.rectMaskVertexArrayId.addr)
@@ -521,7 +505,6 @@ proc newContext*(
   result.rectMaskShader.bindAttrib("vertexSdfRadii", result.sdfRadii.buffer)
   result.rectMaskShader.bindAttrib("vertexSdfMode", result.sdfModeAttr.buffer)
   result.rectMaskShader.bindAttrib("vertexSdfFactors", result.sdfFactors.buffer)
-  result.rectMaskShader.bindAttrib("vertexSubpixelShift", result.subpixelShifts.buffer)
   result.rectMaskShader.bindAttrib("vertexRectMaskParams", result.rectMaskParams.buffer)
   result.rectMaskShader.bindAttrib("vertexRectMaskRadii", result.rectMaskRadii.buffer)
   result.rectMaskShader.bindAttrib("vertexRectMaskMatX", result.rectMaskMatX.buffer)
@@ -537,7 +520,6 @@ proc newContext*(
   result.maskShader.bindAttrib("vertexSdfRadii", result.sdfRadii.buffer)
   result.maskShader.bindAttrib("vertexSdfMode", result.sdfModeAttr.buffer)
   result.maskShader.bindAttrib("vertexSdfFactors", result.sdfFactors.buffer)
-  result.maskShader.bindAttrib("vertexSubpixelShift", result.subpixelShifts.buffer)
 
   # Fullscreen triangle buffers for blur passes.
   result.blurPositions.componentType = cGL_FLOAT
@@ -846,15 +828,6 @@ proc flush(ctx: OpenGlContext, maskTextureRead: int = -1) =
   if ctx.activeShader.hasUniform("maskTexEnabled"):
     ctx.activeShader.setUniform("maskTexEnabled", maskTextureRead != 0)
 
-  if ctx.activeShader.hasUniform("atlasTexelSize"):
-    let texel = 1.0'f32 / max(ctx.atlasSize.float32, 1.0'f32)
-    ctx.activeShader.setUniform("atlasTexelSize", texel, texel)
-
-  if ctx.activeShader.hasUniform("subpixelPositioningEnabled"):
-    ctx.activeShader.setUniform(
-      "subpixelPositioningEnabled", ctx.textSubpixelPositioningEnabled
-    )
-
   # Transparent targets use mean coverage so the result can be composited.
   let lcdBlend =
     ctx.frameHasOpaqueBackdrop and ctx.batchHasLcdText and not ctx.maskBegun
@@ -911,9 +884,6 @@ proc checkBatch(ctx: OpenGlContext) =
 proc setVert2(buf: var seq[float32], i: int, v: Vec2) =
   buf[i * 2 + 0] = v.x
   buf[i * 2 + 1] = v.y
-
-proc setVert1(buf: var seq[float32], i: int, v: float32) =
-  buf[i] = v
 
 proc setVert4(buf: var seq[float32], i: int, v: Vec4) =
   buf[i * 4 + 0] = v.x
@@ -1002,18 +972,6 @@ func roundedRadiiVec(
     ),
     elliptical: true,
   )
-
-proc activeSubpixelShift(ctx: OpenGlContext): float32 =
-  if not ctx.textSubpixelPositioningEnabled:
-    return 0.0'f32
-  max(0.0'f32, min(ctx.textSubpixelShift, 0.999'f32))
-
-proc setQuadSubpixelShift(ctx: OpenGlContext, offset: int) =
-  let shift = ctx.activeSubpixelShift()
-  ctx.subpixelShifts.data.setVert1(offset + 0, shift)
-  ctx.subpixelShifts.data.setVert1(offset + 1, shift)
-  ctx.subpixelShifts.data.setVert1(offset + 2, shift)
-  ctx.subpixelShifts.data.setVert1(offset + 3, shift)
 
 proc makeRectMask(
     ctx: OpenGlContext, maskRect: Rect, radii: CornerRadii2D[float32]
@@ -1142,7 +1100,6 @@ proc drawQuad*(
   ctx.sdfModeAttr.data[offset + 1] = modeVal
   ctx.sdfModeAttr.data[offset + 2] = modeVal
   ctx.sdfModeAttr.data[offset + 3] = modeVal
-  ctx.setQuadSubpixelShift(offset)
   ctx.setRectMaskVert4IfNeeded(offset)
 
   inc ctx.quadCount
@@ -1271,7 +1228,6 @@ proc drawUvRectAtlasSdf(
   ctx.sdfModeAttr.data[offset + 1] = modeVal
   ctx.sdfModeAttr.data[offset + 2] = modeVal
   ctx.sdfModeAttr.data[offset + 3] = modeVal
-  ctx.setQuadSubpixelShift(offset)
   ctx.setRectMaskVert4IfNeeded(offset)
 
   inc ctx.quadCount
@@ -1412,7 +1368,6 @@ proc drawUvRect(ctx: OpenGlContext, at, to: Vec2, uvAt, uvTo: Vec2, color: Color
   ctx.sdfModeAttr.data[offset + 1] = modeVal
   ctx.sdfModeAttr.data[offset + 2] = modeVal
   ctx.sdfModeAttr.data[offset + 3] = modeVal
-  ctx.setQuadSubpixelShift(offset)
   ctx.setRectMaskVert4IfNeeded(offset)
 
   inc ctx.quadCount
@@ -1485,7 +1440,6 @@ proc drawUvRect(
   ctx.sdfModeAttr.data[offset + 1] = modeVal
   ctx.sdfModeAttr.data[offset + 2] = modeVal
   ctx.sdfModeAttr.data[offset + 3] = modeVal
-  ctx.setQuadSubpixelShift(offset)
   ctx.setRectMaskVert4IfNeeded(offset)
 
   inc ctx.quadCount
@@ -1767,7 +1721,6 @@ proc drawRoundedRectSdfOpenGl(
   ctx.sdfModeAttr.data[offset + 1] = modeVal
   ctx.sdfModeAttr.data[offset + 2] = modeVal
   ctx.sdfModeAttr.data[offset + 3] = modeVal
-  ctx.setQuadSubpixelShift(offset)
   ctx.setRectMaskVert4IfNeeded(offset)
 
   inc ctx.quadCount
@@ -1916,7 +1869,6 @@ proc drawQuadraticBezierSdfOpenGl(
   ctx.sdfModeAttr.data[offset + 1] = modeVal
   ctx.sdfModeAttr.data[offset + 2] = modeVal
   ctx.sdfModeAttr.data[offset + 3] = modeVal
-  ctx.setQuadSubpixelShift(offset)
   ctx.setRectMaskVert4IfNeeded(offset)
 
   inc ctx.quadCount
@@ -2402,21 +2354,6 @@ method supportsLcdText*(ctx: OpenGlContext): bool =
 
 method setTextLcdFilteringEnabled*(ctx: OpenGlContext, enabled: bool) =
   ctx.textLcdFilteringEnabled = enabled
-
-method textSubpixelPositioningEnabled*(ctx: OpenGlContext): bool =
-  ctx.textSubpixelPositioningEnabled
-
-method setTextSubpixelPositioningEnabled*(ctx: OpenGlContext, enabled: bool) =
-  ctx.textSubpixelPositioningEnabled = enabled
-
-method textSubpixelGlyphVariantsEnabled*(ctx: OpenGlContext): bool =
-  ctx.textSubpixelGlyphVariantsEnabled
-
-method setTextSubpixelGlyphVariantsEnabled*(ctx: OpenGlContext, enabled: bool) =
-  ctx.textSubpixelGlyphVariantsEnabled = enabled
-
-method setTextSubpixelShift*(ctx: OpenGlContext, shift: float32) =
-  ctx.textSubpixelShift = shift
 
 method beginFrame*(
     ctx: OpenGlContext,

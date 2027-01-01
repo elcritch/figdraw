@@ -134,11 +134,7 @@ suite "native dynlib API":
       check "SiwinMetalLayerHandle" notin generatedAbi
       for name in ["BackendContext", "GlContext", "VulkanContext", "MetalContext"]:
         check name notin generatedAbi
-      for name in [
-        "backendKind", "setTextLcdFiltering", "textLcdFiltering",
-        "setTextSubpixelPositioning", "textSubpixelPositioning",
-        "setTextSubpixelGlyphVariants", "textSubpixelGlyphVariants",
-      ]:
+      for name in ["backendKind", "setTextLcdFiltering", "textLcdFiltering"]:
         var found = false
         for line in generatedAbi.splitLines():
           if line.startsWith("proc " & name & "*(renderer: SiwinRenderer"):

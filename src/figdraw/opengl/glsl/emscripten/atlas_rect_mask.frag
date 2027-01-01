@@ -12,7 +12,6 @@ varying vec4 sdfParams;
 varying vec4 sdfRadii;
 varying float sdfMode;
 varying vec2 sdfFactors;
-varying float subpixelShift;
 varying vec4 rectMaskParams;
 varying vec4 rectMaskRadii;
 varying vec4 rectMaskMatX;
@@ -22,10 +21,8 @@ uniform vec2 windowFrame;
 uniform sampler2D atlasTex;
 uniform sampler2D maskTex;
 uniform sampler2D backdropTex;
-uniform vec2 atlasTexelSize;
 uniform float aaFactor;
 uniform bool maskTexEnabled;
-uniform bool subpixelPositioningEnabled;
 
 const int sdfModeAtlas = 0;
 const int sdfModeClipAA = 3;
@@ -306,11 +303,7 @@ void main() {
   float alpha = 0.0;
   vec4 fragColor;
   if (sdfModeInt == sdfModeAtlas) {
-    vec2 atlasUv = uv;
-    if (subpixelPositioningEnabled) {
-      atlasUv.x -= subpixelShift * atlasTexelSize.x;
-    }
-    vec4 tex = texture2D(atlasTex, atlasUv);
+    vec4 tex = texture2D(atlasTex, uv);
     fragColor = vec4(
       tex.x * color.x,
       tex.y * color.y,

@@ -510,7 +510,7 @@ the window example demonstrates both paths. Native text overlays follow
 uirelays' layout and clipping, rather than the scene's glyph selection or
 transform geometry: the relay API does not expose shaped glyph IDs.
 
-Perspective transforms and LCD/subpixel glyph rendering are not supported by
+Perspective transforms and LCD glyph rendering are not supported by
 the software renderer. Elliptical fields use the same approximation as the GPU
 shaders. Uirelays image composition requires premultiplied-alpha support.
 Drivers without it report an error. The native Unix Siwin route uses
@@ -1612,24 +1612,17 @@ Import `figdraw/debugtools` for lightweight render-tree inspection helpers. `fig
 - `-d:useFigDrawTextures`: force the legacy texture-based shape rendering path (disables SDF shapes)
 - `-d:openglMajor=3 -d:openglMinor=3`: override the requested OpenGL version (see `src/figdraw/utils/glutils.nim`)
 
-## Text Runtime Flags
+## Text rendering
 
-Text rendering exposes three runtime toggles:
+FigDraw keeps fractional advances and positions in the layout. For
+axis-aligned text, the renderer snaps each glyph image to the nearest
+device pixel before submitting it to the backend. Rotated and skewed
+text keeps its transformed positions.
 
-- `renderer.setTextLcdFiltering(true|false)`
-- `renderer.setTextSubpixelPositioning(true|false)`
-- `renderer.setTextSubpixelGlyphVariants(true|false)`
-
-Equivalent env vars (read at renderer initialization):
-
-- `FIGDRAW_TEXT_LCD_FILTERING=1` (alias: `FIGDRAW_TEXT_LCD_FILTER`)
-- `FIGDRAW_TEXT_SUBPIXEL_POSITIONING=1`
-- `FIGDRAW_TEXT_SUBPIXEL_GLYPH_VARIANTS=1`
-
-When subpixel positioning is enabled, glyph-variant mode switches from UV-shift
-sampling to pre-baked 10-step glyph variants for A/B comparison.
-
-These are implemented for OpenGL and Vulkan backends. Other backends ignore them for now.
+Enable LCD filtering on OpenGL or Vulkan with
+`renderer.setTextLcdFiltering(true)` or set
+`FIGDRAW_TEXT_LCD_FILTERING=1` before renderer initialization.
+`FIGDRAW_TEXT_LCD_FILTER` is an alias. Other backends ignore this setting.
 
 LCD filtering renders text for the subpixels of an LCD panel. FigDraw draws
 each glyph's coverage at three times the horizontal resolution, filters it

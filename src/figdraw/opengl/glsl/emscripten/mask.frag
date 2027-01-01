@@ -9,7 +9,6 @@ varying vec4 sdfParams;
 varying vec4 sdfRadii;
 varying float sdfMode;
 varying vec2 sdfFactors;
-varying float subpixelShift;
 
 uniform vec2 windowFrame;
 uniform sampler2D atlasTex;

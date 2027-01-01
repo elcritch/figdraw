@@ -243,20 +243,19 @@ middle-aligned text does not shift above the layout bounds.
 
 ## Rendering
 
-Glyph cache identity is glyph-id-based:
+The atlas key includes the font ID, glyph ID, raster backend and LCD
+filtering setting. LCD images also distinguish RGB and BGR order. HarfNim
+images include the hinting mode. The same image can be drawn at any
+position. For axis-aligned text, the renderer rounds its origin in device
+pixels before submitting the quad.
 
-```nim
-proc hash*(glyph: GlyphPosition, lcdFiltering = false, subpixelVariant = 0): Hash =
-  hash((2344, glyph.fontId, glyph.glyphId, lcdFiltering, subpixelVariant))
-```
-
-Raster dispatch follows the selected backend:
+Each backend supplies glyph images differently.
 
 - `harfbuzzy` renders by `fontId + glyphId` through the glyph-id raster
   provider. Variable axes stored on the resolved `FigFont` are applied before
   drawing glyph outlines.
 - `harfnim` asks HarfNim for an outline hinted for the glyph's pixel size.
-  The default, `TextHinting.Light`, fits Y and keeps fractional X placement.
+  The default, `TextHinting.Light`, fits Y and preserves the outline's X coordinates.
   `TextHinting.Full` fits both axes and snaps fitted glyph images to whole
   device pixels. Glyphs that fall back from Full reuse unhinted placement
   and glyph images. Layout positions and advances still come from shaping.

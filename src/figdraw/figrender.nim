@@ -58,8 +58,6 @@ type FigRenderer*[BackendState = NoRendererBackendState] = ref object
     ## Window shims install a non-capturing context switch for GPU operations.
     ## Receiving the renderer as an argument avoids an ownership cycle.
   textLcdFilteringDesired: bool
-  textSubpixelPositioningDesired: bool
-  textSubpixelGlyphVariantsDesired: bool
   when UseOpenGlFallback and (UseMetalBackend or UseVulkanBackend):
     fallbackAtlasSize: int
     fallbackPixelate: bool
@@ -138,28 +136,10 @@ proc runtimeTextLcdFilteringRequested*(): bool =
     return v3 in ["1", "true", "yes", "on"]
   false
 
-proc runtimeTextSubpixelPositioningRequested*(): bool =
-  let v1 = getEnv("FIGDRAW_TEXT_SUBPIXEL_POSITIONING").strip().toLowerAscii()
-  if v1.len > 0:
-    return v1 in ["1", "true", "yes", "on"]
-  false
-
-proc runtimeTextSubpixelGlyphVariantsRequested*(): bool =
-  let v1 = getEnv("FIGDRAW_TEXT_SUBPIXEL_GLYPH_VARIANTS").strip().toLowerAscii()
-  if v1.len > 0:
-    return v1 in ["1", "true", "yes", "on"]
-  false
-
-proc applyTextRuntimeFlags[BackendState](renderer: FigRenderer[BackendState]) =
+proc applyTextLcdFiltering[BackendState](renderer: FigRenderer[BackendState]) =
   if renderer.ctx.isNil:
     return
   renderer.ctx.setTextLcdFilteringEnabled(renderer.textLcdFilteringDesired)
-  renderer.ctx.setTextSubpixelPositioningEnabled(
-    renderer.textSubpixelPositioningDesired
-  )
-  renderer.ctx.setTextSubpixelGlyphVariantsEnabled(
-    renderer.textSubpixelGlyphVariantsDesired
-  )
 
 proc setTextLcdFiltering*[BackendState](
     renderer: FigRenderer[BackendState], enabled: bool
@@ -174,33 +154,33 @@ proc textLcdFiltering*[BackendState](renderer: FigRenderer[BackendState]): bool 
   else:
     renderer.ctx.textLcdFilteringEnabled()
 
+# Source compatibility for callers that still query or set these options.
+{.push deprecated: "Fractional glyph positioning was removed".}
+proc runtimeTextSubpixelPositioningRequested*(): bool =
+  false
+
+proc runtimeTextSubpixelGlyphVariantsRequested*(): bool =
+  false
+
 proc setTextSubpixelPositioning*[BackendState](
     renderer: FigRenderer[BackendState], enabled: bool
 ) =
-  renderer.textSubpixelPositioningDesired = enabled
-  if not renderer.ctx.isNil:
-    renderer.ctx.setTextSubpixelPositioningEnabled(enabled)
+  discard
 
 proc textSubpixelPositioning*[BackendState](renderer: FigRenderer[BackendState]): bool =
-  if renderer.ctx.isNil:
-    renderer.textSubpixelPositioningDesired
-  else:
-    renderer.ctx.textSubpixelPositioningEnabled()
+  false
 
 proc setTextSubpixelGlyphVariants*[BackendState](
     renderer: FigRenderer[BackendState], enabled: bool
 ) =
-  renderer.textSubpixelGlyphVariantsDesired = enabled
-  if not renderer.ctx.isNil:
-    renderer.ctx.setTextSubpixelGlyphVariantsEnabled(enabled)
+  discard
 
 proc textSubpixelGlyphVariants*[BackendState](
     renderer: FigRenderer[BackendState]
 ): bool =
-  if renderer.ctx.isNil:
-    renderer.textSubpixelGlyphVariantsDesired
-  else:
-    renderer.ctx.textSubpixelGlyphVariantsEnabled()
+  false
+
+{.pop.}
 
 proc runtimeForceOpenGlRequested*(): bool =
   when UseOpenGlFallback and (UseMetalBackend or UseVulkanBackend):
@@ -252,7 +232,7 @@ when UseOpenGlFallback and (UseMetalBackend or UseVulkanBackend):
         pixelate = renderer.fallbackPixelate,
         pixelScale = renderer.fallbackPixelScale,
       )
-      renderer.applyTextRuntimeFlags()
+      renderer.applyTextLcdFiltering()
     except CatchableError as glExc:
       raise newException(
         ValueError,
@@ -296,9 +276,6 @@ proc initRendererContext[BackendState](
 ) =
   logBackend("Setting up preferred backend")
   renderer.textLcdFilteringDesired = runtimeTextLcdFilteringRequested()
-  renderer.textSubpixelPositioningDesired = runtimeTextSubpixelPositioningRequested()
-  renderer.textSubpixelGlyphVariantsDesired =
-    runtimeTextSubpixelGlyphVariantsRequested()
   when UseOpenGlFallback and (UseMetalBackend or UseVulkanBackend):
     renderer.fallbackAtlasSize = atlasSize
     renderer.fallbackPixelate = pixelate
@@ -332,7 +309,7 @@ proc initRendererContext[BackendState](
   else:
     renderer.ctx =
       newContext(atlasSize = atlasSize, pixelate = pixelate, pixelScale = pixelScale)
-  renderer.applyTextRuntimeFlags()
+  renderer.applyTextLcdFiltering()
 
 proc newFigRenderer*(
     atlasSize: int, pixelScale = 1.0'f32
@@ -350,9 +327,7 @@ proc newFigRenderer*(ctx: BackendContext): FigRenderer[NoRendererBackendState] =
   ## Uses a caller-created backend context.
   result = FigRenderer[NoRendererBackendState](ctx: ctx)
   result.textLcdFilteringDesired = runtimeTextLcdFilteringRequested()
-  result.textSubpixelPositioningDesired = runtimeTextSubpixelPositioningRequested()
-  result.textSubpixelGlyphVariantsDesired = runtimeTextSubpixelGlyphVariantsRequested()
-  result.applyTextRuntimeFlags()
+  result.applyTextLcdFiltering()
 
 proc newSharedFrameRenderer*(
     atlasSize = 1024, pixelScale = 1.0'f32
@@ -388,9 +363,7 @@ proc newFigRenderer*[BackendState](
   ## Uses a caller-created backend context with custom backend state payload.
   result = FigRenderer[BackendState](ctx: ctx, backendState: backendState)
   result.textLcdFilteringDesired = runtimeTextLcdFilteringRequested()
-  result.textSubpixelPositioningDesired = runtimeTextSubpixelPositioningRequested()
-  result.textSubpixelGlyphVariantsDesired = runtimeTextSubpixelGlyphVariantsRequested()
-  result.applyTextRuntimeFlags()
+  result.applyTextLcdFiltering()
 
 func fillAlphaMax(fill: Fill): uint8
 func gradientMidPos01(fill: Fill): float32
@@ -528,22 +501,6 @@ proc deviceGlyphSnap(ctx: BackendContext): DeviceGlyphSnap =
     abs(xAxis.y) < 1e-4'f32 and abs(yAxis.x) < 1e-4'f32 and xAxis.x > 1e-4'f32 and
     abs(yAxis.y) > 1e-4'f32
 
-proc snapGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2): float32 =
-  ## Move `glyphPos` to the device pixel left of it and to the nearest device
-  ## row, returning the horizontal remainder in glyph image pixels.
-  if not snap.aligned:
-    # Rotated or skewed text has no pixel grid to snap to; keep the
-    # text-local snapping.
-    let snappedX = floor(glyphPos.x)
-    result = glyphPos.x - snappedX
-    glyphPos.x = snappedX
-  else:
-    let device = snap.origin + glyphPos * snap.scale
-    result = (device.x - floor(device.x)) / snap.scale.x
-    glyphPos.x -= result
-    glyphPos.y += (round(device.y) - device.y) / snap.scale.y
-  result = max(0.0'f32, min(result, 0.999'f32))
-
 proc roundGlyph(snap: DeviceGlyphSnap, glyphPos: var Vec2) =
   ## Move `glyphPos` to the nearest device pixel. Standard glyph images are
   ## rasterized at whole-pixel origins, so a fractional device position makes
@@ -559,9 +516,6 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
   let
     lcdFiltering = ctx.textLcdFilteringEnabled() and ctx.supportsLcdText()
     lcdLayout = textLcdLayout()
-    subpixelPositioning = ctx.textSubpixelPositioningEnabled()
-    glyphVariantSubpixelPositioning =
-      subpixelPositioning and ctx.textSubpixelGlyphVariantsEnabled()
 
   ctx.saveTransform()
   block:
@@ -603,35 +557,25 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
       if glyph.isWhitespace:
         continue
 
-      var
-        glyphPos = glyphLocalPos(glyph.pos, glyph.descent) + glyph.imageOffset.scaled()
-        subpixelShift = 0.0'f32
-        subpixelVariant = 0
+      var glyphPos =
+        glyphLocalPos(glyph.pos, glyph.descent) + glyph.imageOffset.scaled()
       when figdrawTextBackend == "harfnim":
         let snapBaseline = snap.aligned and glyph.lightHinted
         if snapBaseline:
           # Glyphs on the same baseline can have different bitmap origins.
           glyphPos.y = glyph.pos.y.scaled()
-      if subpixelPositioning and not glyph.hasFullHinting():
-        let fractionalX = snap.snapGlyph(glyphPos)
-        if glyphVariantSubpixelPositioning:
-          subpixelVariant = toGlyphVariantSubpixelStep(fractionalX)
-        else:
-          subpixelShift = fractionalX
-      else:
-        snap.roundGlyph(glyphPos)
+      snap.roundGlyph(glyphPos)
       when figdrawTextBackend == "harfnim":
         if snapBaseline:
           glyphPos.y -=
             hintedGlyphBaselineY(glyph.descent.scaled(), glyph.imageOffset.y.scaled())
       glyphPos.x -= lcdImagePadding(lcdFiltering)
 
-      let glyphId = glyph.glyphImageHash(lcdFiltering, lcdLayout, subpixelVariant)
+      let glyphId = glyph.glyphImageHash(lcdFiltering, lcdLayout)
 
-      ctx.setTextSubpixelShift(subpixelShift)
       if glyphId notin ctx.entries:
         let img = glyph.generateGlyphWithLcdLayout(
-          lcdFiltering, lcdLayout, subpixelVariant, force = true, upload = false
+          lcdFiltering, lcdLayout, force = true, upload = false
         )
         if img != nil:
           ctx.putImage(glyphId, img)
@@ -639,13 +583,9 @@ proc renderText(ctx: BackendContext, node: Fig) {.forbids: [AppMainThreadEff].} 
         if glyphId notin ctx.entries:
           debug "missing glyph image in context",
             glyphId = glyphId, glyphRune = $glyph.rune, glyphRuneRepr = repr(glyph.rune)
-          ctx.setTextSubpixelShift(0.0'f32)
           continue
 
       ctx.drawGlyphImage(glyphId, glyphPos, glyph.fill.gradientColors())
-      if subpixelPositioning:
-        ctx.setTextSubpixelShift(0.0'f32)
-  ctx.setTextSubpixelShift(0.0'f32)
   ctx.restoreTransform()
 
 import macros except `$`

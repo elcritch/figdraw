@@ -139,19 +139,13 @@ proc `==`*(a, b: FontRef): bool {.inline.} =
 
 proc `==`*(a, b: OwnerToken): bool {.borrow.}
 
-proc hash*(
-    glyph: GlyphPosition, lcdFiltering = false, subpixelVariant = 0
-): hashes.Hash {.inline.} =
-  figdraw_native_abi.hash(glyph, lcdFiltering, subpixelVariant)
+proc hash*(glyph: GlyphPosition, lcdFiltering = false): hashes.Hash {.inline.} =
+  figdraw_native_abi.hash(glyph, lcdFiltering)
 
 proc generateGlyph*(
-    glyph: GlyphPosition,
-    lcdFiltering = false,
-    subpixelVariant = 0,
-    force = false,
-    upload = true,
+    glyph: GlyphPosition, lcdFiltering = false, force = false, upload = true
 ): Image {.discardable, inline.} =
-  figdraw_native_abi.generateGlyph(glyph, lcdFiltering, subpixelVariant, force, upload)
+  figdraw_native_abi.generateGlyph(glyph, lcdFiltering, force, upload)
 
 proc generateGlyphImages*(
     arrangement: GlyphArrangement, lcdFiltering = false

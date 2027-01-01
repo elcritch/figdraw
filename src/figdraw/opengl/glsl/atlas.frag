@@ -9,16 +9,13 @@ in vec4 sdfParams;
 in vec4 sdfRadii;
 in float sdfMode;
 in vec2 sdfFactors;
-in float subpixelShift;
 
 uniform vec2 windowFrame;
 uniform sampler2D atlasTex;
 uniform sampler2D maskTex;
 uniform sampler2D backdropTex;
-uniform vec2 atlasTexelSize;
 uniform float aaFactor;
 uniform bool maskTexEnabled;
-uniform bool subpixelPositioningEnabled;
 uniform bool lcdBlendEnabled;
 
 layout(location = 0, index = 0) out vec4 fragColor;
@@ -292,11 +289,7 @@ void main() {
   vec3 lcdCoverage = vec3(1.0);
   bool lcdQuad = false;
   if (sdfModeInt == sdfModeAtlasLcd) {
-    vec2 atlasUv = uv;
-    if (subpixelPositioningEnabled) {
-      atlasUv.x -= subpixelShift * atlasTexelSize.x;
-    }
-    vec4 tex = texture(atlasTex, atlasUv);
+    vec4 tex = texture(atlasTex, uv);
     // The atlas holds straight alpha: each subpixel's coverage is its
     // channel times alpha, which is the largest of the three.
     // Without per-channel blending the glyph uses the mean coverage.
@@ -304,11 +297,7 @@ void main() {
     lcdQuad = lcdBlendEnabled;
     fragColor = vec4(color.rgb, color.a * dot(lcdCoverage, vec3(1.0 / 3.0)));
   } else if (sdfModeInt == sdfModeAtlas) {
-    vec2 atlasUv = uv;
-    if (subpixelPositioningEnabled) {
-      atlasUv.x -= subpixelShift * atlasTexelSize.x;
-    }
-    vec4 tex = texture(atlasTex, atlasUv);
+    vec4 tex = texture(atlasTex, uv);
     fragColor = vec4(
       tex.x * color.x,
       tex.y * color.y,

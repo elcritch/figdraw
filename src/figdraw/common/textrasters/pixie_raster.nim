@@ -104,15 +104,13 @@ proc renderPixieGlyph*(
     rune: Rune,
     glyphRect: Rect,
     lcdFiltering = false,
-    subpixelVariant = 0,
-    subpixelSteps = 10,
     upload = true,
     lcdLayout = textLcdLayout(),
 ): Image {.discardable.} =
   ## Renders one glyph through Pixie's rune-based raster path.
   let font = getPixieFont(fontId)
 
-  var
+  let
     text = $rune
     arrangement = pixie.typeset(
       @[newSpan(text, font)],
@@ -121,11 +119,6 @@ proc renderPixieGlyph*(
       vAlign = TopAlign,
       wrap = false,
     )
-
-  if subpixelVariant > 0:
-    let subpixelOffset = subpixelVariant.float32 / subpixelSteps.float32
-    for i in 0 ..< arrangement.positions.len:
-      arrangement.positions[i].x += subpixelOffset
 
   # Both metrics are in device pixels. Keep the line origin and allow
   # descenders to extend past the font's nominal line height.
