@@ -6,6 +6,8 @@
   horizontal positions. The renderer reads glyphs by value. For callers that
   need a sequence, use `@(layout.arrangedGlyphs)`. See [retained glyph
   layouts](docs/glyph_layouts.md) for the read and edit APIs and benchmarks.
+- Draw cached software images without allocating a sampler per image, and
+  skip tint interpolation when all four corners use the same color.
 - Remove fractional glyph positioning, atlas shifts and rasterized offset
   variants. Axis-aligned glyph images snap to device pixels. Shaped advances,
   hinting and LCD filtering are unchanged.

@@ -164,8 +164,25 @@ Scans traverse every positioned glyph. Frames draw the first eight lines
 at 800 × 180 after cache warmup. Hit tests use the same visible range.
 Selection asks for a 13-rune range in the middle of the whole document.
 With `-d:nimAllocStats` the styled scan went from 2,265,620 allocations to
-zero. Thirty frames of 353 glyphs used 19,740 → 9,150 allocations. Other
-software rendering work still allocates.
+zero. The table above measures the packed layout and value iterator before
+the additional software renderer changes below.
+
+### Warm software frames
+
+Drawing a cached image used to allocate a sampler closure for each draw.
+The software backend now passes the sampling parameters by value and skips
+color interpolation for a uniform tint. Frame traversal uses ordered layer
+keys to avoid copying the node and root sequences for each layer.
+
+In the styled test, the original 19,740 allocations across 30 frames fell to
+9,150 with the value iterator, then to zero with the cached-image and layer
+changes. These counts apply to the measured frames after warmup. Image
+creation, clipping and other drawing operations can still allocate.
+
+In 20 paired release runs on the same machine and settings, the styled
+workload went from 898 to 655 µs per frame after the drawing changes. Station
+notes went from 808 to 591 µs. All seven workloads matched their previous
+pixel and query checksums.
 
 ### Four or eight bytes
 

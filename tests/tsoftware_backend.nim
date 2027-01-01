@@ -124,11 +124,21 @@ when defined(features.figdraw.uirelays):
       bitmap[0, 0] = rgba(255, 0, 0, 255)
       bitmap[0, 1] = rgba(0, 255, 0, 255)
       ctx.putImage(123.Hash, bitmap)
+      let
+        white = rgba(255, 255, 255, 255)
+        red = rgba(255, 0, 0, 255)
+      when defined(nimAllocStats):
+        let before = getAllocStats()
       ctx.drawImage(123.Hash, vec2(20, 20), color(1, 1, 1, 1), vec2(2, 2), true)
+      ctx.drawImage(123.Hash, vec2(24, 20), [white, red, red, white], vec2(2, 2), true)
+      when defined(nimAllocStats):
+        let allocations = getAllocStats() - before
+        check allocations == default(AllocStats)
       let image = ctx.capture()
       check abs(image[4, 4].r.int - 128) <= 1
       check abs(image[4, 4].b.int - 127) <= 1
       check image[20, 20].g == 255
+      check image[24, 20].g == 191
       image[0, 0] = rgba(0, 255, 0, 255)
       check ctx.capture()[0, 0].g == 0
 

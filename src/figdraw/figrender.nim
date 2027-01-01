@@ -2085,7 +2085,7 @@ proc renderRoot*[Input: RenderInput](
       for root in nodes.roots(zlvl):
         ctx.render(nodes, root)
   else:
-    for zlvl, _ in nodes.pairs():
+    for zlvl in nodes.layers.keys():
       for root in nodes.roots(zlvl):
         ctx.render(nodes, root)
 

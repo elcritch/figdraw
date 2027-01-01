@@ -32,6 +32,13 @@ type
     opacityGroups: seq[tuple[backing, mask: Image, opacity: float32]]
 
   PixelSampler = proc(p: Vec2, aaWidth: float32): ColorRGBX {.closure.}
+  ImageSampler = object
+    ## Cached images, including glyphs, are drawn without a closure allocation.
+    image: Image
+    pos, size: Vec2
+    colors: array[4, ColorRGBA]
+    flipY, uniformTint: bool
+
   PixelBatchSampler =
     proc(points: array[4, Vec2], aaWidth: float32): array[4, ColorRGBX] {.closure.}
   SdfyRasterFactory = proc(inverse: Mat3, aaWidth: float32): SdfyRaster {.closure.}
@@ -83,6 +90,38 @@ func sampleColors(colors: array[4, ColorRGBA], uv: Vec2): ColorRGBA =
     mixColor(colors[3], colors[2], uv.x), mixColor(colors[0], colors[1], uv.x), uv.y
   )
 
+proc samplePixel(
+    sampler: PixelSampler, p: Vec2, aaWidth: float32
+): ColorRGBX {.inline.} =
+  sampler(p, aaWidth)
+
+proc samplePixel(
+    sampler: ImageSampler, p: Vec2, aaWidth: float32
+): ColorRGBX {.inline.} =
+  let
+    uv = (p - sampler.pos) / sampler.size
+    y =
+      if sampler.flipY:
+        1'f32 - uv.y
+      else:
+        uv.y
+    image = sampler.image
+    pixel = image.getRgbaSmooth(
+      clamp(uv.x * image.width.float32 - 0.5'f32, 0'f32, (image.width - 1).float32),
+      clamp(y * image.height.float32 - 0.5'f32, 0'f32, (image.height - 1).float32),
+    )
+    tint =
+      if sampler.uniformTint:
+        sampler.colors[0]
+      else:
+        sampleColors(sampler.colors, uv)
+  ColorRGBX(
+    r: ((pixel.r.uint32 * tint.r.uint32 * tint.a.uint32 + 32512) div 65025).uint8,
+    g: ((pixel.g.uint32 * tint.g.uint32 * tint.a.uint32 + 32512) div 65025).uint8,
+    b: ((pixel.b.uint32 * tint.b.uint32 * tint.a.uint32 + 32512) div 65025).uint8,
+    a: ((pixel.a.uint32 * tint.a.uint32 + 127) div 255).uint8,
+  )
+
 func sampleFill(fill: BackendFill, uv: Vec2): ColorRGBA =
   let axis =
     case fill.kind
@@ -125,7 +164,7 @@ func contains(bounds: Rect, p: Vec2): bool {.inline.} =
 proc rasterize(
     ctx: SoftwareContext,
     bounds: Rect,
-    sample: PixelSampler = nil,
+    sample: PixelSampler | ImageSampler = PixelSampler(nil),
     target: Image = nil,
     replace = false,
     sampleBatch: PixelBatchSampler = nil,
@@ -186,7 +225,7 @@ proc rasterize(
     while x < x1:
       let p = inverse * vec2(x.float32 + 0.5'f32, y.float32 + 0.5'f32)
       if bounds.contains(p):
-        ctx.composite(image, x, y, sample(p, aaWidth), replace)
+        ctx.composite(image, x, y, sample.samplePixel(p, aaWidth), replace)
       inc x
 
 method kind*(ctx: SoftwareContext): RendererBackendKind =
@@ -626,24 +665,15 @@ method drawImage*(
         size
   ctx.rasterize(
     rect(pos.x, pos.y, size.x, size.y),
-    proc(p: Vec2, aa: float32): ColorRGBX =
-      let uv = (p - pos) / size
-      let y =
-        if flipY:
-          1'f32 - uv.y
-        else:
-          uv.y
-      let pixel = image.getRgbaSmooth(
-        clamp(uv.x * image.width.float32 - 0.5'f32, 0'f32, (image.width - 1).float32),
-        clamp(y * image.height.float32 - 0.5'f32, 0'f32, (image.height - 1).float32),
-      )
-      let tint = sampleColors(colors, uv)
-      ColorRGBX(
-        r: ((pixel.r.uint32 * tint.r.uint32 * tint.a.uint32 + 32512) div 65025).uint8,
-        g: ((pixel.g.uint32 * tint.g.uint32 * tint.a.uint32 + 32512) div 65025).uint8,
-        b: ((pixel.b.uint32 * tint.b.uint32 * tint.a.uint32 + 32512) div 65025).uint8,
-        a: ((pixel.a.uint32 * tint.a.uint32 + 127) div 255).uint8,
-      ),
+    ImageSampler(
+      image: image,
+      pos: pos,
+      size: size,
+      colors: colors,
+      flipY: flipY,
+      uniformTint:
+        colors[0] == colors[1] and colors[0] == colors[2] and colors[0] == colors[3],
+    ),
   )
 
 method drawImageAdj*(
