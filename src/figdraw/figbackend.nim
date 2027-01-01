@@ -736,22 +736,6 @@ method textLcdFilteringEnabled*(impl: BackendContext): bool {.base.} =
 method setTextLcdFilteringEnabled*(impl: BackendContext, enabled: bool) {.base.} =
   discard
 
-method textSubpixelPositioningEnabled*(impl: BackendContext): bool {.base.} =
-  false
-
-method setTextSubpixelPositioningEnabled*(
-    impl: BackendContext, enabled: bool
-) {.base.} =
-  discard
-
-method textSubpixelGlyphVariantsEnabled*(impl: BackendContext): bool {.base.} =
-  false
-
-method setTextSubpixelGlyphVariantsEnabled*(
-    impl: BackendContext, enabled: bool
-) {.base.} =
-  discard
-
 when UseMetalBackend:
   method metalDevice*(impl: BackendContext): MTLDevice {.base.} =
     nil

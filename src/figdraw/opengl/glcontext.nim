@@ -94,8 +94,6 @@ type OpenGlContext* = ref object of figbackend.BackendContext
   pixelate*: bool ## Makes texture look pixelated, like a pixel game.
   pixelScale*: float32 ## Multiple scaling factor.
   textLcdFilteringEnabled: bool
-  textSubpixelPositioningEnabled: bool
-  textSubpixelGlyphVariantsEnabled: bool
 
   # Buffer data for OpenGL
   indices: tuple[buffer: Buffer, data: seq[uint16]]
@@ -338,8 +336,6 @@ proc newContext*(
   result.pixelScale = pixelScale
   result.aaFactor = figbackend.DefaultSdfAaFactor
   result.textLcdFilteringEnabled = false
-  result.textSubpixelPositioningEnabled = false
-  result.textSubpixelGlyphVariantsEnabled = false
 
   result.heights = newSeq[uint16](atlasSize)
   result.atlasTexture = result.createAtlasTexture(atlasSize)
@@ -2358,18 +2354,6 @@ method supportsLcdText*(ctx: OpenGlContext): bool =
 
 method setTextLcdFilteringEnabled*(ctx: OpenGlContext, enabled: bool) =
   ctx.textLcdFilteringEnabled = enabled
-
-method textSubpixelPositioningEnabled*(ctx: OpenGlContext): bool =
-  ctx.textSubpixelPositioningEnabled
-
-method setTextSubpixelPositioningEnabled*(ctx: OpenGlContext, enabled: bool) =
-  ctx.textSubpixelPositioningEnabled = enabled
-
-method textSubpixelGlyphVariantsEnabled*(ctx: OpenGlContext): bool =
-  ctx.textSubpixelGlyphVariantsEnabled
-
-method setTextSubpixelGlyphVariantsEnabled*(ctx: OpenGlContext, enabled: bool) =
-  ctx.textSubpixelGlyphVariantsEnabled = enabled
 
 method beginFrame*(
     ctx: OpenGlContext,

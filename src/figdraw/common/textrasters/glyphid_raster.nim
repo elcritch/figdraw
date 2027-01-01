@@ -138,8 +138,6 @@ proc renderGlyphIdGlyph*(
     descent: float32,
     imageOffset: Vec2,
     lcdFiltering = false,
-    subpixelVariant = 0,
-    subpixelSteps = 10,
     upload = true,
     hinting = textHinting(),
     lcdLayout = textLcdLayout(),
@@ -180,17 +178,12 @@ proc renderGlyphIdGlyph*(
         1.0'f32
       else:
         ppem / upem.float32
-    subpixelOffset =
-      if subpixelVariant > 0:
-        subpixelVariant.float32 / subpixelSteps.float32
-      else:
-        0.0'f32
     imageOffsetPx = imageOffset.scaled()
     originX =
       if hinted and hinting == TextHinting.Full:
         round(-imageOffsetPx.x)
       else:
-        subpixelOffset - imageOffsetPx.x
+        -imageOffsetPx.x
     baselineY =
       if hinted:
         # The image origin lands on a whole device pixel, so a whole-pixel

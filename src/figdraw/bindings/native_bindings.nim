@@ -158,8 +158,6 @@ proc instantiateNativeExports(renderer: SiwinRenderer, image: pixie.Image) {.use
   discard renderer.backendKind()
   discard renderer.backendName()
   renderer.setTextLcdFiltering(renderer.textLcdFiltering())
-  renderer.setTextSubpixelPositioning(renderer.textSubpixelPositioning())
-  renderer.setTextSubpixelGlyphVariants(renderer.textSubpixelGlyphVariants())
   discard backendSupportsDedicatedRenderThread(renderer.backendKind())
   discard renderer.supportsDedicatedRenderThread()
   # Keep the concrete dedicated-render routine in the producer ABI even

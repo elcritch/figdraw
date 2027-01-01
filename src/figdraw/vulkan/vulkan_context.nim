@@ -151,8 +151,6 @@ type
     pixelScale*: float32
     aaFactor: float32
     textLcdFilteringEnabled: bool
-    textSubpixelPositioningEnabled: bool
-    textSubpixelGlyphVariantsEnabled: bool
 
     positions: seq[float32]
     colors: seq[uint8]
@@ -4597,8 +4595,6 @@ proc newContext*(
   result.pixelScale = pixelScale
   result.aaFactor = figbackend.DefaultSdfAaFactor
   result.textLcdFilteringEnabled = false
-  result.textSubpixelPositioningEnabled = false
-  result.textSubpixelGlyphVariantsEnabled = false
   result.atlasPixels = newImage(atlasSize, atlasSize)
   result.atlasPixels.fill(rgba(0, 0, 0, 0))
   result.atlasDirty = true
@@ -5018,15 +5014,3 @@ method supportsLcdText*(ctx: VulkanContext): bool =
 
 method setTextLcdFilteringEnabled*(ctx: VulkanContext, enabled: bool) =
   ctx.textLcdFilteringEnabled = enabled
-
-method textSubpixelPositioningEnabled*(ctx: VulkanContext): bool =
-  ctx.textSubpixelPositioningEnabled
-
-method setTextSubpixelPositioningEnabled*(ctx: VulkanContext, enabled: bool) =
-  ctx.textSubpixelPositioningEnabled = enabled
-
-method textSubpixelGlyphVariantsEnabled*(ctx: VulkanContext): bool =
-  ctx.textSubpixelGlyphVariantsEnabled
-
-method setTextSubpixelGlyphVariantsEnabled*(ctx: VulkanContext, enabled: bool) =
-  ctx.textSubpixelGlyphVariantsEnabled = enabled

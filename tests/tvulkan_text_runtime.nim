@@ -8,20 +8,14 @@ when UseVulkanBackend:
   import figdraw/vulkan/vulkan_utils
 
   suite "vulkan text runtime toggles":
-    test "vulkan context stores text runtime flags":
+    test "vulkan context stores the LCD setting":
       var ctx = VulkanContext()
 
       check ctx.textLcdFilteringEnabled() == false
-      check ctx.textSubpixelPositioningEnabled() == false
-      check ctx.textSubpixelGlyphVariantsEnabled() == false
 
       ctx.setTextLcdFilteringEnabled(true)
-      ctx.setTextSubpixelPositioningEnabled(true)
-      ctx.setTextSubpixelGlyphVariantsEnabled(true)
 
       check ctx.textLcdFilteringEnabled() == true
-      check ctx.textSubpixelPositioningEnabled() == true
-      check ctx.textSubpixelGlyphVariantsEnabled() == true
 
     test "zero surface extent uses requested window size":
       let capabilities = VkSurfaceCapabilitiesKHR(

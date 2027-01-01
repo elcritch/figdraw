@@ -2004,10 +2004,7 @@ suite "fontutils":
         let fullGlyph = typesetGlyph(font, rune).visibleGlyph()
         check fullGlyph.hinting == TextHinting.None
         check fullGlyph.imageOffset == plainGlyph.imageOffset
-        check fullGlyph.hash(subpixelVariant = 3) == plainGlyph.hash(
-          subpixelVariant = 3
-        )
-        check fullGlyph.hash(subpixelVariant = 3) != fullGlyph.hash()
+        check fullGlyph.hash() == plainGlyph.hash()
         let fullImage = fullGlyph.generateGlyph(force = true, upload = false)
         require fullImage != nil
         check fullImage.data == plainImage.data
@@ -2037,18 +2034,14 @@ suite "fontutils":
       let glyph = full.visibleGlyph()
       check glyph.hinting == TextHinting.Full
       check glyph.hash() != plain.visibleGlyph().hash()
-      check glyph.hash(subpixelVariant = 3) == glyph.hash()
       let origin =
         vec2(glyph.imageOffset.x, glyph.imageOffset.y - glyph.descent).scaled()
       check origin.x < 0
       check abs(origin.x - round(origin.x)) < 0.0001'f32
       check abs(origin.y - round(origin.y)) < 0.0001'f32
       let image = glyph.generateGlyph(force = true, upload = false)
-      let variant =
-        glyph.generateGlyph(force = true, upload = false, subpixelVariant = 3)
-      require image != nil and variant != nil
+      require image != nil
       check image.opaqueBounds().w > 0
-      check variant.data == image.data
 
   test "glyph hash separates lcd filtering variants":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")
@@ -2068,23 +2061,18 @@ suite "fontutils":
       break
     check checked
 
-  test "glyph hash separates glyph-variant subpixel steps":
-    let fontData = readFile(figDataDir() / "Ubuntu.ttf")
-    let typefaceId = loadTypeface("Ubuntu.ttf", fontData, TTF)
-    let uiFont = FigFont(typefaceId: typefaceId, size: 18.0'f32)
-    let box = rect(0, 0, 240, 60)
-    let spans = [(fs(uiFont), "A")]
-    let arrangement =
-      typeset(box, spans, hAlign = Left, vAlign = Top, minContent = false, wrap = false)
-
-    var checked = false
-    for glyph in arrangement.glyphs():
-      if glyph.rune.isWhiteSpace:
-        continue
-      check glyph.hash(subpixelVariant = 0) != glyph.hash(subpixelVariant = 1)
-      checked = true
-      break
-    check checked
+  test "fractional layout positions share one glyph image":
+    let
+      face = loadTypeface("Ubuntu.ttf", readFile(figDataDir() / "Ubuntu.ttf"), TTF)
+      font = FigFont(typefaceId: face, size: 15)
+      layout = placeGlyphs(font, [(Rune('H'), vec2(0, 0)), (Rune('H'), vec2(15.75, 0))])
+    var glyphs: seq[GlyphPosition]
+    for glyph in layout.glyphs():
+      glyphs.add glyph
+    require glyphs.len == 2
+    check glyphs[1].pos.x - glyphs[0].pos.x == 15.75'f32
+    for lcd in [false, true]:
+      check glyphs[1].hash(lcd) == glyphs[0].hash(lcd)
 
   test "glyph hash uses glyph id for cache identity":
     let fontData = readFile(figDataDir() / "Ubuntu.ttf")
@@ -2155,14 +2143,6 @@ suite "fontutils":
     check glyphs.len == 1
     check glyphs[0].fill == secondFill
     check glyphs[0].lineHeight == glyphFont.lineHeight
-
-  test "glyph-variant subpixel step maps fractional x to 10 steps":
-    check toGlyphVariantSubpixelStep(0.0'f32) == 0
-    check toGlyphVariantSubpixelStep(0.09'f32) == 0
-    check toGlyphVariantSubpixelStep(0.10'f32) == 1
-    check toGlyphVariantSubpixelStep(0.59'f32) == 5
-    check toGlyphVariantSubpixelStep(0.999'f32) == 9
-    check toGlyphVariantSubpixelStep(1.25'f32) == 9
 
   test "Pixie glyph bitmaps apply the display scale once":
     let

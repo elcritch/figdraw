@@ -376,12 +376,7 @@ proc main() {.inline.} =
   proc redraw() =
     renderer.beginFrame()
 
-    let
-      lcdMode = if renderer.textLcdFiltering(): "on" else: "off"
-      variants =
-        renderer.textSubpixelPositioning() and renderer.textSubpixelGlyphVariants()
-      subpixelMode = if variants: "glyph variants" else: "off"
-      modeLine = "LCD: " & lcdMode & ", subpixel: " & subpixelMode
+    let modeLine = if renderer.textLcdFiltering(): "LCD on" else: "LCD off"
     var renders = makeRenderTree(
       app.windowSize.x.float32, app.windowSize.y.float32, uiFont, monoFont, modeLine
     )

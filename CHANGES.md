@@ -2,10 +2,15 @@
 
 ## Unreleased
 
-- Remove fractional atlas sampling for text on OpenGL and Vulkan. For
-  subpixel positioning, enable both `setTextSubpixelPositioning` and
-  `setTextSubpixelGlyphVariants`. Otherwise glyphs snap to device pixels.
-  Custom backends can drop `setTextSubpixelShift`.
+- Remove fractional glyph positioning, atlas shifts and rasterized offset
+  variants. Axis-aligned glyph images snap to device pixels. Shaped advances,
+  hinting and LCD filtering are unchanged.
+- The two `FIGDRAW_TEXT_SUBPIXEL_*` environment variables are ignored. The
+  static renderer's positioning and glyph variant setters are deprecated and
+  do nothing. Their getters and runtime queries return false.
+- Remove the backend positioning methods, native positioning exports,
+  glyph variant helpers and `subpixelVariant` arguments from glyph hashing
+  and rasterization. Rebuild native bindings and callers together.
 
 ## 0.55.3
 

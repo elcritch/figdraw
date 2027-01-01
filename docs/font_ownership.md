@@ -26,15 +26,11 @@ identity derived from the resolved typeface, size, case transform, variable
 coordinates, and `figUiScale()`, so shaping-only settings do not duplicate
 identical glyph images.
 
-Glyph cache identity is currently:
-
-```nim
-hash((2344, glyph.fontId, glyph.glyphId, lcdFiltering, subpixelVariant))
-```
-
-That is enough to avoid collisions between font configurations and glyph
-variants. It is not enough for eviction because renderer backends only store
-image ids as atlas entries:
+The glyph cache key combines font ID, glyph ID, raster backend and LCD
+filtering. It also distinguishes LCD panel order for LCD glyphs and hinting
+mode for HarfNim glyphs. An image ID alone does not identify the font
+that owns it. The atlas entries map image IDs to rectangles, so the renderer
+needs separate ownership information for eviction.
 
 ```nim
 entries: Table[Hash, Rect]
@@ -84,7 +80,6 @@ type
       fontId*: FontId
       glyphId*: FontGlyphId
       lcdFiltering*: bool
-      subpixelVariant*: uint8
 
   ImageCacheEntry* = object
     rect*: Rect
@@ -130,14 +125,12 @@ Glyph generation can pass owner metadata through both upload paths:
 proc glyphImageOwner(
   glyph: GlyphPosition,
   lcdFiltering: bool,
-  subpixelVariant: int,
 ): ImageOwner =
   ImageOwner(
     kind: iokFontGlyph,
     fontId: glyph.fontId,
     glyphId: glyph.glyphId,
     lcdFiltering: lcdFiltering,
-    subpixelVariant: uint8(subpixelVariant),
   )
 ```
 
@@ -292,7 +285,7 @@ Physical memory reuse needs one of these follow-up designs:
   and re-upload live images
 
 For glyphs, rebuild is practical because glyph images can be regenerated from
-`fontId + glyphId + lcdFiltering + subpixelVariant`. For user-loaded images,
+the font, glyph ID and raster settings. For user-loaded images,
 rebuild requires retained source pixels or a reload path. User images should
 stay out of font-driven eviction unless they also have rebuild metadata.
 

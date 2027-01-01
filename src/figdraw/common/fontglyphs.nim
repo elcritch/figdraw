@@ -54,41 +54,12 @@ type GlyphPosition* = ref object ## Represents a glyph position after typesettin
   lineHeight*: float32
   fill*: Fill
 
-const glyphVariantSubpixelSteps* = 10
-
-proc hasFullHinting*(glyph: GlyphPosition): bool {.inline.} =
-  when figdrawTextBackend == "harfnim":
-    glyph.hinting == TextHinting.Full and
-      effectiveGlyphRaster(glyph.rasterBackend) == GlyphRasterBackend.Harfnim
-  else:
-    false
-
-proc clampGlyphVariantSubpixelStep*(subpixelVariant: int): int {.inline.} =
-  if subpixelVariant <= 0:
-    return 0
-  min(subpixelVariant, glyphVariantSubpixelSteps - 1)
-
-proc toGlyphVariantSubpixelStep*(fractionalX: float32): int {.inline.} =
-  let clamped = max(0.0'f32, min(fractionalX, 0.999'f32))
-  clampGlyphVariantSubpixelStep((clamped * glyphVariantSubpixelSteps.float32).int)
-
-proc glyphSubpixelVariant(glyph: GlyphPosition, variant: int): int {.inline.} =
-  if glyph.hasFullHinting():
-    0
-  else:
-    clampGlyphVariantSubpixelStep(variant)
-
 proc glyphImageHash*(
-    glyph: GlyphPosition,
-    lcdFiltering: bool,
-    lcdLayout: TextLcdLayout,
-    subpixelVariant = 0,
+    glyph: GlyphPosition, lcdFiltering: bool, lcdLayout: TextLcdLayout
 ): Hash {.inline.} =
   ## Computes the atlas key for a captured LCD layout.
-  let
-    variant = glyph.glyphSubpixelVariant(subpixelVariant)
-    raster = effectiveGlyphRaster(glyph.rasterBackend)
-  result = hash((2344, glyph.fontId, glyph.glyphId, raster, lcdFiltering, variant))
+  let raster = effectiveGlyphRaster(glyph.rasterBackend)
+  result = hash((2344, glyph.fontId, glyph.glyphId, raster, lcdFiltering))
   if lcdFiltering:
     result = result !& hash(lcdLayout)
   if raster == GlyphRasterBackend.Harfnim:
@@ -96,10 +67,8 @@ proc glyphImageHash*(
   if lcdFiltering or raster == GlyphRasterBackend.Harfnim:
     result = !$result
 
-proc hash*(
-    glyph: GlyphPosition, lcdFiltering = false, subpixelVariant = 0
-): Hash {.inline.} =
-  glyph.glyphImageHash(lcdFiltering, textLcdLayout(), subpixelVariant)
+proc hash*(glyph: GlyphPosition, lcdFiltering = false): Hash {.inline.} =
+  glyph.glyphImageHash(lcdFiltering, textLcdLayout())
 
 proc lcdImagePadding*(lcdFiltering: bool): float32 =
   ## Image pixels left of the glyph origin in glyph images rendered with
@@ -113,7 +82,6 @@ proc generateGlyphWithLcdLayout*(
     glyph: GlyphPosition,
     lcdFiltering: bool,
     lcdLayout: TextLcdLayout,
-    subpixelVariant = 0,
     force = false,
     upload = true,
 ): Image {.discardable.} =
@@ -121,10 +89,7 @@ proc generateGlyphWithLcdLayout*(
   if glyph.isWhitespace:
     return nil
 
-  let
-    variant = glyph.glyphSubpixelVariant(subpixelVariant)
-    hashFill = glyph.glyphImageHash(lcdFiltering, lcdLayout, variant)
-
+  let hashFill = glyph.glyphImageHash(lcdFiltering, lcdLayout)
   if (not force) and hasImage(hashFill.ImageId):
     return nil
 
@@ -143,8 +108,6 @@ proc generateGlyphWithLcdLayout*(
         glyph.descent,
         glyph.imageOffset,
         lcdFiltering = lcdFiltering,
-        subpixelVariant = variant,
-        subpixelSteps = glyphVariantSubpixelSteps,
         upload = upload,
         hinting = glyph.hinting,
         lcdLayout = lcdLayout,
@@ -158,22 +121,14 @@ proc generateGlyphWithLcdLayout*(
     glyph.rune,
     glyph.rect,
     lcdFiltering = lcdFiltering,
-    subpixelVariant = variant,
-    subpixelSteps = glyphVariantSubpixelSteps,
     upload = upload,
     lcdLayout = lcdLayout,
   )
 
 proc generateGlyph*(
-    glyph: GlyphPosition,
-    lcdFiltering = false,
-    subpixelVariant = 0,
-    force = false,
-    upload = true,
+    glyph: GlyphPosition, lcdFiltering = false, force = false, upload = true
 ): Image {.discardable.} =
-  glyph.generateGlyphWithLcdLayout(
-    lcdFiltering, textLcdLayout(), subpixelVariant, force, upload
-  )
+  glyph.generateGlyphWithLcdLayout(lcdFiltering, textLcdLayout(), force, upload)
 
 proc buildArrangedGlyphsForUtf8(
     runes: Utf8Runes,
