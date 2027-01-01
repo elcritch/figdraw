@@ -4,6 +4,8 @@ when (UseMetalBackend or UseVulkanBackend) and defined(macosx):
   import darwin/core_graphics/cggeometry
   import darwin/objc/runtime
   import metalx/[cametal, metal]
+  when UseMetalBackend:
+    from ../metal/metal_context import enableMetalDrawableReadback
   when not defined(ios):
     import darwin/app_kit/[nswindow, nsview]
     import darwin/foundation/nsgeometry
@@ -130,6 +132,8 @@ proc attachMetalLayerToWindowPtr*(
     result.layer = CAMetalLayer.alloc().init()
   result.layer.setDevice(device)
   result.layer.setPixelFormat(pixelFormat)
+  when UseMetalBackend:
+    result.layer.enableMetalDrawableReadback()
   result.layer.setOpaque(true)
   result.layer.setPresentsWithTransaction(presentsWithTransaction)
   when defined(ios):

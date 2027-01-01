@@ -2,10 +2,13 @@ import std/unittest
 import figdraw
 
 when UseMetalBackend:
+  import std/importutils
+  import pkg/pixie
   import darwin/objc/runtime
   import darwin/core_graphics/cggeometry
   import metalx/[cametal, metal, objc_owned]
-  from figdraw/metal/metal_context import newContext
+  from figdraw/metal/metal_context import
+    MetalContext, enableMetalDrawableReadback, newContext, readPixels
 
   proc renderDeferred(ctx: BackendContext): ObjcOwned[MTLDrawable] =
     ctx.deferNextPresent()
@@ -14,6 +17,68 @@ when UseMetalBackend:
     ctx.takeDeferredDrawable()
 
   suite "Metal drawable handoff":
+    test "direct rendering supports readback and preserves pixels on incremental frames":
+      privateAccess(MetalContext)
+      let device = fromRetained(MTLCreateSystemDefaultDevice())
+      if device.isNil:
+        skip()
+      else:
+        withAutoreleasePool:
+          let ctx = newContext(atlasSize = 32, maxQuads = 8)
+          let layer = fromRetained(CAMetalLayer.alloc().init())
+          layer.borrow.setDevice(ctx.metalDevice())
+          layer.borrow.setDrawableSize(CGSize(width: 32, height: 32))
+          layer.borrow.enableMetalDrawableReadback()
+          ctx.setPresentLayer(layer.borrow)
+
+          ctx.deferNextPresent()
+          ctx.beginFrame(
+            vec2(32, 32), clearMain = true, clearMainColor = color(1, 0, 0)
+          )
+          check ctx.directFrame
+          check ctx.offscreenTexture.isNil
+          ctx.drawRect(rect(8, 24, 8, 8), color(0, 1, 0))
+          ctx.drawBackdropBlur(rect(0, 0, 6, 6), default(CornerRadii2D[float32]), 1)
+          check not ctx.backdropTexture.isNil
+          ctx.endFrame()
+          block:
+            let drawable = ctx.takeDeferredDrawable()
+            check not drawable.isNil
+            check ctx.readPixels(rect(10, 26, 1, 1))[0, 0] == rgbx(0, 255, 0, 255)
+            check ctx.readPixels(rect(10, 2, 1, 1))[0, 0] == rgbx(255, 0, 0, 255)
+
+          ctx.deferNextPresent()
+          ctx.beginFrame(
+            vec2(32, 32), clearMain = false, clearMainColor = color(0, 0, 0)
+          )
+          check not ctx.directFrame
+          ctx.drawRect(rect(8, 0, 8, 8), color(0, 0, 1))
+          ctx.endFrame()
+          block:
+            let drawable = ctx.takeDeferredDrawable()
+            check not drawable.isNil
+            let pixels = ctx.readPixels()
+            check pixels[10, 26] == rgbx(0, 255, 0, 255)
+            check pixels[10, 2] == rgbx(0, 0, 255, 255)
+
+          ctx.deferNextPresent()
+          ctx.beginFrame(
+            vec2(32, 32), clearMain = true, clearMainColor = color(0, 0, 0)
+          )
+          check ctx.directFrame
+          check ctx.offscreenTexture.isNil
+          ctx.endFrame()
+          check not ctx.takeDeferredDrawable().isNil
+
+          ctx.deferNextPresent()
+          ctx.beginFrame(
+            vec2(16, 16), clearMain = true, clearMainColor = color(0, 0, 0)
+          )
+          check not ctx.directFrame
+          ctx.endFrame()
+          check not ctx.takeDeferredDrawable().isNil
+          check ctx.readPixels().width == 16
+
     test "only the requested frame uses the caller's drawable":
       let device = fromRetained(MTLCreateSystemDefaultDevice())
       if device.isNil:
@@ -24,6 +89,7 @@ when UseMetalBackend:
           let layer = fromRetained(CAMetalLayer.alloc().init())
           layer.borrow.setDevice(ctx.metalDevice())
           layer.borrow.setDrawableSize(CGSize(width: 32, height: 32))
+          layer.borrow.enableMetalDrawableReadback()
           let drawable = layer.borrow.nextDrawable()
           require not drawable.isNil
           let other = fromRetained(CAMetalLayer.alloc().init())

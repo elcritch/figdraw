@@ -2,6 +2,7 @@ import std/[os, unittest]
 import figdraw/commons
 
 when UseVulkanBackend:
+  import std/importutils
   import pixie
   import figdraw/figrender
   import figdraw/figbasics
@@ -79,6 +80,39 @@ when UseVulkanBackend:
     check abs(pixel.b.int - b) <= 3
 
   suite "Vulkan opacity groups":
+    test "backdrop images are allocated on the first blur":
+      privateAccess(VulkanContext)
+      block runWindow:
+        var testWindow: TestWindow
+        try:
+          testWindow = openTestWindow("FigDraw Vulkan backdrop blur")
+        except CatchableError:
+          if getEnv("FIGDRAW_REQUIRE_GRAPHICS") == "1":
+            raise
+          skip()
+          break runWindow
+        defer:
+          testWindow.close()
+        let ctx = testWindow.ctx
+        testWindow.begin()
+        ctx.drawRect(rect(0, 0, 64, 128), color(1, 0, 0, 1))
+        ctx.drawRect(rect(64, 0, 64, 128), color(0, 0, 1, 1))
+        let plain = testWindow.capture()
+        plain.assertPixel(63, 64, 255, 0, 0)
+        check ctx.backdropImage.isNil
+        check ctx.backdropBlurTempImage.isNil
+
+        testWindow.begin()
+        ctx.drawRect(rect(0, 0, 64, 128), color(1, 0, 0, 1))
+        ctx.drawRect(rect(64, 0, 64, 128), color(0, 0, 1, 1))
+        ctx.drawBackdropBlur(rect(32, 32, 64, 64), default(CornerRadii2D[float32]), 8)
+        check not ctx.backdropImage.isNil
+        check not ctx.backdropBlurTempImage.isNil
+        let blurred = testWindow.capture()
+        check blurred[63, 64].r > 0
+        check blurred[63, 64].b > 0
+        blurred.assertPixel(16, 64, 255, 0, 0)
+
     test "overlap, nested groups and sibling state":
       block runWindow:
         var testWindow: TestWindow

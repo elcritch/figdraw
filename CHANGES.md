@@ -1,8 +1,15 @@
 # Changes
 
+## 0.56.1
+
+- Render full redraws directly into Metal window drawables. Screenshots copy
+  pixels on demand, and incremental frames still preserve prior contents.
+- Allocate window-sized Vulkan and OpenGL backdrop blur textures on first use
+  and release them when the render target changes size.
+- Release Metal host views, layers, and drawable surfaces when macOS windows close.
+
 ## 0.56.0
 
-- Release Metal host views, layers, and drawable surfaces when macOS windows close.
 - Compact frozen glyph arrangements with shared templates and explicit
   horizontal positions. The renderer reads glyphs by value. For callers that
   need a sequence, use `@(layout.arrangedGlyphs)`. See [retained glyph

@@ -92,6 +92,10 @@ type MetalContext* = ref object of figbackend.BackendContext # Metal objects
   # Windowing code owns attaching/sizing this layer.
   presentLayer*: CAMetalLayer
   suppliedDrawable: ObjcOwned[CAMetalDrawable]
+  frameDrawable: ObjcOwned[CAMetalDrawable]
+  lastDrawable: ObjcOwned[CAMetalDrawable]
+  drawableRequested: bool
+  directFrame: bool
   deferPresent: bool
   deferredDrawable: ObjcOwned[MTLDrawable]
 
@@ -182,23 +186,81 @@ proc tryGetImageRect(ctx: MetalContext, imageId: Hash, rect: var Rect): bool
 
 # Metal takes MTLRegion by value. MetalX 0.4.4 lets Nim pass this large
 # object by pointer, which puts the texture arguments in the wrong places on x86_64.
-type TextureRegion {.bycopy.} = object
-  origin: MTLOrigin
-  size: MTLSize
+type
+  TextureOrigin {.bycopy.} = object
+    x, y, z: NSUInteger
+
+  TextureSize {.bycopy.} = object
+    width, height, depth: NSUInteger
+
+  TextureRegion {.bycopy.} = object
+    origin: TextureOrigin
+    size: TextureSize
 
 proc replaceRegion(
-  texture: MTLTexture, region: TextureRegion, mipmapLevel: NSUInteger,
-  bytes: pointer, bytesPerRow: NSUInteger,
+  texture: MTLTexture,
+  region: TextureRegion,
+  mipmapLevel: NSUInteger,
+  bytes: pointer,
+  bytesPerRow: NSUInteger,
 ) {.objc: "replaceRegion:mipmapLevel:withBytes:bytesPerRow:".}
 
 proc getBytes(
-  texture: MTLTexture, bytes: pointer, bytesPerRow: NSUInteger,
-  region: TextureRegion, mipmapLevel: NSUInteger,
+  texture: MTLTexture,
+  bytes: pointer,
+  bytesPerRow: NSUInteger,
+  region: TextureRegion,
+  mipmapLevel: NSUInteger,
 ) {.objc: "getBytes:bytesPerRow:fromRegion:mipmapLevel:".}
 
 proc mtlRegion2D(x, y, w, h: int): TextureRegion =
-  result.origin = MTLOrigin(x: NSUInteger(x), y: NSUInteger(y), z: 0)
-  result.size = MTLSize(width: NSUInteger(w), height: NSUInteger(h), depth: 1)
+  result.origin = TextureOrigin(x: NSUInteger(x), y: NSUInteger(y), z: 0)
+  result.size = TextureSize(width: NSUInteger(w), height: NSUInteger(h), depth: 1)
+
+proc framebufferOnly(layer: CAMetalLayer): bool {.objc: "framebufferOnly".}
+proc setFramebufferOnly(
+  layer: CAMetalLayer, enabled: bool
+) {.objc: "setFramebufferOnly:".}
+
+proc isFramebufferOnly(texture: MTLTexture): bool {.objc: "isFramebufferOnly".}
+proc pixelFormat(texture: MTLTexture): MTLPixelFormat {.objc: "pixelFormat".}
+
+proc enableMetalDrawableReadback*(layer: CAMetalLayer) =
+  ## Configure a layer before requesting drawables so FigDraw can sample them.
+  layer.setFramebufferOnly(false)
+
+proc copyTextureRegion(
+  encoder: MTLBlitCommandEncoder,
+  source: MTLTexture,
+  sourceSlice, sourceLevel: NSUInteger,
+  sourceOrigin: TextureOrigin,
+  sourceSize: TextureSize,
+  destination: MTLTexture,
+  destinationSlice, destinationLevel: NSUInteger,
+  destinationOrigin: TextureOrigin,
+) {.
+  objc:
+    "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:"
+.}
+
+proc copyTextureRegionSync(
+    ctx: MetalContext, source, destination: MTLTexture, region: TextureRegion
+) =
+  withAutoreleasePool:
+    let command = commandBuffer(ctx.queue.borrow)
+    if command.isNil:
+      raise newException(ValueError, "Failed to create Metal texture copy command")
+    let encoder = blitCommandEncoder(command)
+    if encoder.isNil:
+      raise newException(ValueError, "Failed to create Metal texture copy encoder")
+    encoder.copyTextureRegion(
+      source, 0, 0, region.origin, region.size, destination, 0, 0, TextureOrigin()
+    )
+    encoder.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    if command.status() != NSUInteger(4):
+      raise newException(ValueError, "Metal texture copy failed")
 
 proc newTexture2D(
     ctx: MetalContext,
@@ -399,10 +461,12 @@ proc beginPass(
   ctx.passKind = kind
 
 proc mainTarget(ctx: MetalContext): MTLTexture =
-  if ctx.opacityStack.len == 0:
-    ctx.offscreenTexture.borrow
-  else:
+  if ctx.opacityStack.len > 0:
     ctx.opacityTextures[ctx.opacityStack.len - 1].borrow
+  elif ctx.directFrame:
+    texture(ctx.frameDrawable.borrow)
+  else:
+    ctx.offscreenTexture.borrow
 
 proc ensureMainPass(ctx: MetalContext, clear: bool, clearColor: MTLClearColor) =
   if ctx.passKind == pkMain and not ctx.encoder.isNil:
@@ -1691,7 +1755,7 @@ method drawBackdropBlur*(
     return
 
   ctx.flush()
-  if ctx.commandBuffer.isNil or ctx.offscreenTexture.isNil:
+  if ctx.commandBuffer.isNil or ctx.mainTarget().isNil:
     return
 
   ctx.ensureBackdropTexture(ctx.frameSize)
@@ -1924,6 +1988,46 @@ proc reapCompletedFrames(ctx: MetalContext) =
   if write < ctx.inFlightFrames.len:
     ctx.inFlightFrames.setLen(write)
 
+proc acquireDrawable(ctx: MetalContext): CAMetalDrawable =
+  if not ctx.suppliedDrawable.isNil:
+    return ctx.suppliedDrawable.borrow
+  if ctx.presentLayer.isNil:
+    return nil
+  result = ctx.presentLayer.nextDrawable()
+  if result.isNil and not ctx.lastCommitted.isNil:
+    waitUntilCompleted(ctx.lastCommitted.borrow)
+    result = ctx.presentLayer.nextDrawable()
+
+proc prepareFrameTarget(
+    ctx: MetalContext, frameSize: Vec2, frameWidth, frameHeight: int, clearMain: bool
+) =
+  if clearMain:
+    ctx.lastDrawable.clear()
+    if not ctx.presentLayer.isNil and not ctx.presentLayer.framebufferOnly():
+      ctx.drawableRequested = true
+      ctx.frameDrawable.resetBorrowed(ctx.acquireDrawable())
+      if not ctx.frameDrawable.isNil:
+        let target = texture(ctx.frameDrawable.borrow)
+        ctx.directFrame =
+          not target.isFramebufferOnly() and
+          NSUInteger(target.pixelFormat()) == NSUInteger(MTLPixelFormatBGRA8Unorm) and
+          target.width.int == frameWidth and target.height.int == frameHeight
+
+  if ctx.directFrame:
+    ctx.offscreenTexture.clear()
+  else:
+    ctx.ensureOffscreen(frameSize)
+    if not ctx.lastDrawable.isNil:
+      # Incremental frames need the contents of the last completed frame.
+      let previous = texture(ctx.lastDrawable.borrow)
+      if previous.width.int == frameWidth and previous.height.int == frameHeight:
+        ctx.copyTextureRegionSync(
+          previous,
+          ctx.offscreenTexture.borrow,
+          mtlRegion2D(0, 0, frameWidth, frameHeight),
+        )
+      ctx.lastDrawable.clear()
+
 proc beginFrame*(
     ctx: MetalContext,
     frameSize: Vec2,
@@ -1932,18 +2036,31 @@ proc beginFrame*(
     clearMainColor: Color = whiteColor,
 ) =
   assert ctx.frameBegun == false, "ctx.beginFrame has already been called."
-  ctx.frameBegun = true
-
+  let frameWidth = max(1, frameSize.x.int)
+  let frameHeight = max(1, frameSize.y.int)
   ctx.frameAutoreleasePool.start()
+  try:
+    ctx.ensureDeviceAndPipelines()
+    ctx.ensureMask0()
 
-  ctx.ensureDeviceAndPipelines()
-  ctx.ensureMask0()
-
-  ctx.reapCompletedFrames()
-  if ctx.inFlightFrames.len >= maxFramesInFlight:
-    waitUntilCompleted(ctx.inFlightFrames[0].commandBuffer.borrow)
     ctx.reapCompletedFrames()
+    if ctx.inFlightFrames.len >= maxFramesInFlight:
+      waitUntilCompleted(ctx.inFlightFrames[0].commandBuffer.borrow)
+      ctx.reapCompletedFrames()
 
+    ctx.commandBuffer.resetBorrowed(commandBuffer(ctx.queue.borrow))
+    if ctx.commandBuffer.isNil:
+      raise newException(ValueError, "Failed to create Metal command buffer")
+    ctx.prepareFrameTarget(frameSize, frameWidth, frameHeight, clearMain)
+  except:
+    ctx.frameDrawable.clear()
+    ctx.commandBuffer.clear()
+    ctx.drawableRequested = false
+    ctx.directFrame = false
+    ctx.frameAutoreleasePool.stop()
+    raise
+
+  ctx.frameBegun = true
   ctx.activeArena = -1
   for i in 0 ..< ctx.frameArenas.len:
     if not ctx.frameArenas[i].inUse:
@@ -1966,10 +2083,7 @@ proc beginFrame*(
   ctx.proj = proj
   ctx.frameSize = frameSize
 
-  ctx.ensureOffscreen(frameSize)
   # Release mismatched optional textures; recreate them only when used.
-  let frameWidth = max(1, frameSize.x.int)
-  let frameHeight = max(1, frameSize.y.int)
   if not ctx.backdropTexture.isNil and (
     ctx.backdropTexture.borrow.width.int != frameWidth or
     ctx.backdropTexture.borrow.height.int != frameHeight
@@ -1990,10 +2104,6 @@ proc beginFrame*(
     if not cur.isNil and
         (cur.borrow.width.int != frameWidth or cur.borrow.height.int != frameHeight):
       ctx.maskTextures[i].clear()
-
-  ctx.commandBuffer.resetBorrowed(commandBuffer(ctx.queue.borrow))
-  if ctx.commandBuffer.isNil:
-    raise newException(ValueError, "Failed to create Metal command buffer")
 
   let clearMtl = MTLClearColor(
     red: clearMainColor.r.float64,
@@ -2060,29 +2170,17 @@ method endFrame*(ctx: MetalContext) =
   ctx.flush()
   ctx.endEncoder()
 
-  let supplied = move ctx.suppliedDrawable
   var deferredDrawable: CAMetalDrawable
   if not ctx.presentLayer.isNil:
-    var drawable = supplied.borrow
-    if drawable.isNil:
-      drawable = ctx.presentLayer.nextDrawable()
-      if drawable.isNil and not ctx.lastCommitted.isNil:
-        # If we missed the drawable timeout, wait for the previous frame to
-        # finish and retry once to avoid presenting a cleared frame.
-        waitUntilCompleted(ctx.lastCommitted.borrow)
-        drawable = ctx.presentLayer.nextDrawable()
+    let drawable =
+      if not ctx.suppliedDrawable.isNil or not ctx.drawableRequested:
+        ctx.acquireDrawable()
+      else:
+        ctx.frameDrawable.borrow
     if not drawable.isNil:
-      let pass = MTLRenderPassDescriptor.renderPassDescriptor()
-      let att0 = objectAtIndexedSubscript(colorAttachments(pass), 0)
-      setTexture(att0, texture(drawable))
-      setLoadAction(att0, MTLLoadActionLoad)
-      setStoreAction(att0, MTLStoreActionStore)
-      let enc = renderCommandEncoderWithDescriptor(ctx.commandBuffer.borrow, pass)
-      if not enc.isNil:
-        setRenderPipelineState(enc, ctx.pipelineBlit.borrow)
-        setFragmentTexture(enc, ctx.offscreenTexture.borrow, 0)
-        drawPrimitives(enc, MTLPrimitiveTypeTriangle, 0, 3)
-        endEncoding(enc)
+      if not ctx.directFrame or drawable != ctx.frameDrawable.borrow:
+        ctx.blitToTexture(ctx.mainTarget(), texture(drawable))
+        ctx.endEncoder()
       if ctx.deferPresent:
         deferredDrawable = drawable
       else:
@@ -2113,6 +2211,15 @@ method endFrame*(ctx: MetalContext) =
       ctx.backdropTexture.clear()
       ctx.backdropBlurTempTexture.clear()
 
+  # Keep the latest direct frame available for screenshots and incremental draws.
+  # Release it before acquiring the next drawable for a full redraw.
+  if ctx.directFrame:
+    ctx.lastDrawable = move ctx.frameDrawable
+  else:
+    ctx.frameDrawable.clear()
+  ctx.drawableRequested = false
+  ctx.directFrame = false
+  ctx.suppliedDrawable.clear()
   ctx.commandBuffer.clear()
   ctx.frameAutoreleasePool.stop()
 
@@ -2165,9 +2272,10 @@ proc toScreen*(ctx: MetalContext, windowFrame: Vec2, v: Vec2): Vec2 =
   result.y = -result.y + windowFrame.y
 
 method setPresentLayer*(ctx: MetalContext, layer: CAMetalLayer) =
-  ## Optional: set a CAMetalLayer to present the offscreen result into.
+  ## Full redraws can render directly into a readable, matching BGRA8 drawable.
   ## The caller is responsible for attaching/sizing/configuring the layer.
-  if layer != ctx.presentLayer and not ctx.suppliedDrawable.isNil:
+  if layer != ctx.presentLayer and
+      (not ctx.suppliedDrawable.isNil or not ctx.frameDrawable.isNil):
     raise newException(ValueError, "Cannot change layers with a pending drawable")
   ctx.presentLayer = layer
 
@@ -2189,9 +2297,16 @@ proc readPixels*(ctx: MetalContext, frame: Rect = rect(0, 0, 0, 0)): Image =
     raise newException(ValueError, "No Metal frame has been committed yet")
   waitUntilCompleted(ctx.lastCommitted.borrow)
 
+  let source =
+    if ctx.lastDrawable.isNil:
+      ctx.offscreenTexture.borrow
+    else:
+      texture(ctx.lastDrawable.borrow)
+  if source.isNil:
+    raise newException(ValueError, "No completed Metal frame is available for readback")
   let
-    texW = ctx.offscreenTexture.borrow.width.int
-    texH = ctx.offscreenTexture.borrow.height.int
+    texW = source.width.int
+    texH = source.height.int
 
   var x = frame.x.int
   var y = frame.y.int
@@ -2211,11 +2326,20 @@ proc readPixels*(ctx: MetalContext, frame: Rect = rect(0, 0, 0, 0)): Image =
   result = newImage(w, h)
   static:
     doAssert sizeof(ColorRGBX) == 4
-  ctx.offscreenTexture.borrow.getBytes(
-    result.data[0].addr, NSUInteger(w * 4), mtlRegion2D(x, y, w, h), 0
-  )
+  let region = mtlRegion2D(x, y, w, h)
+  if ctx.lastDrawable.isNil:
+    source.getBytes(result.data[0].addr, NSUInteger(w * 4), region, 0)
+  else:
+    let staging =
+      fromRetained(ctx.newTexture2D(MTLPixelFormatBGRA8Unorm, w, h, MTLTextureUsage(0)))
+    if staging.isNil:
+      raise newException(ValueError, "Failed to create Metal readback texture")
+    ctx.copyTextureRegionSync(source, staging.borrow, region)
+    staging.borrow.getBytes(
+      result.data[0].addr, NSUInteger(w * 4), mtlRegion2D(0, 0, w, h), 0
+    )
 
-  # Offscreen is BGRA8; Pixie expects RGBA.
+  # Metal uses BGRA8; Pixie expects RGBA.
   for pixel in result.data.mitems:
     swap(pixel.r, pixel.b)
 

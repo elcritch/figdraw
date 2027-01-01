@@ -20,6 +20,8 @@ elif defined(macosx):
     import darwin/core_graphics/cggeometry
     import darwin/foundation/nsgeometry
     import metalx/[cametal, metal, view]
+  when UseMetalBackend:
+    from ../metal/metal_context import enableMetalDrawableReadback
 elif defined(linux) or defined(bsd):
   import windy/platforms/linux/platform
 else:
@@ -166,6 +168,8 @@ when (UseMetalBackend or UseVulkanBackend) and defined(macosx):
     result.layer = CAMetalLayer.alloc().init()
     result.layer.setDevice(device)
     result.layer.setPixelFormat(pixelFormat)
+    when UseMetalBackend:
+      result.layer.enableMetalDrawableReadback()
     result.layer.setOpaque(true)
     result.layer.setPresentsWithTransaction(presentsWithTransaction)
     result.hostView.setLayer(result.layer)

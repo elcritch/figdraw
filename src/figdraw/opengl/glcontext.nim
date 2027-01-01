@@ -847,7 +847,12 @@ proc flush(ctx: OpenGlContext, maskTextureRead: int = -1) =
 
   if ctx.activeShader.hasUniform("backdropTex"):
     glActiveTexture(GL_TEXTURE2)
-    glBindTexture(GL_TEXTURE_2D, ctx.backdropTexture.textureId)
+    let backdrop =
+      if ctx.backdropTexture.textureId != 0:
+        ctx.backdropTexture.textureId
+      else:
+        ctx.atlasTexture.textureId
+    glBindTexture(GL_TEXTURE_2D, backdrop)
     ctx.activeShader.setUniform("backdropTex", 2)
 
   ctx.activeShader.bindUniforms()
@@ -2223,6 +2228,10 @@ proc beginFrameProj(ctx: OpenGlContext, frameSize: Vec2, proj: Mat4) =
   ctx.batchHasRectMask = false
 
   if ctx.frameSize != frameSize:
+    glDeleteTextures(1, ctx.backdropTexture.textureId.addr)
+    glDeleteTextures(1, ctx.backdropBlurTempTexture.textureId.addr)
+    ctx.backdropTexture = Texture()
+    ctx.backdropBlurTempTexture = Texture()
     for group in ctx.opacityGroups.mitems:
       for mask in group.innerMasks.mitems:
         glDeleteTextures(1, mask.textureId.addr)
@@ -2242,8 +2251,6 @@ proc beginFrameProj(ctx: OpenGlContext, frameSize: Vec2, proj: Mat4) =
       if i > 0:
         # Never resize the 0th mask because its just white.
         bindTextureData(ctx.maskTextures[i].addr, nil)
-
-  ctx.ensureBackdropTexture(frameSize)
 
   glViewport(0, 0, ctx.frameSize.x.GLint, ctx.frameSize.y.GLint)
 
