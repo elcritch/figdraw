@@ -256,21 +256,24 @@ func buffer(glyphs: ArrangedGlyphs): lent GlyphBuffer {.inline.} =
       return emptyGlyphArrangementData.records
   glyphs.storage.unsafeGet().records
 
-func buffer(glyphs: GlyphBuffer): lent GlyphBuffer {.inline.} =
-  glyphs
-
-func len*(glyphs: ReadableGlyphs): int {.inline.} =
-  if glyphs.buffer.packed.isEmpty:
-    glyphs.buffer.layout.arrangedGlyphs.len
+func len*(glyphs: GlyphBuffer): int {.inline.} =
+  if glyphs.packed.isEmpty:
+    glyphs.layout.arrangedGlyphs.len
   else:
-    glyphs.buffer.packed.unsafeGet().entries.len
+    glyphs.packed.unsafeGet().entries.len
 
-func capacity*(glyphs: ReadableGlyphs): int {.inline.} =
+func len*(glyphs: ArrangedGlyphs): int {.inline.} =
+  glyphs.buffer.len
+
+func capacity*(glyphs: GlyphBuffer): int {.inline.} =
   ## Slots in the record array. Use arrangedGlyphStorageBytes for allocation size.
-  if glyphs.buffer.packed.isEmpty:
-    glyphs.buffer.layout.arrangedGlyphs.capacity
+  if glyphs.packed.isEmpty:
+    glyphs.layout.arrangedGlyphs.capacity
   else:
-    glyphs.buffer.packed.unsafeGet().entries.capacity
+    glyphs.packed.unsafeGet().entries.capacity
+
+func capacity*(glyphs: ArrangedGlyphs): int {.inline.} =
+  glyphs.buffer.capacity
 
 proc arrangedGlyphStorageBytes*(arrangement: GlyphArrangement): int =
   ## Requested allocation bytes for this owner's arranged glyph storage.
@@ -288,20 +291,34 @@ func low*(glyphs: ReadableGlyphs): int {.inline.} =
 func high*(glyphs: ReadableGlyphs): int {.inline.} =
   glyphs.len - 1
 
-func `[]`*(glyphs: ReadableGlyphs, index: int): ArrangedGlyph {.inline.} =
-  if glyphs.buffer.packed.isEmpty:
-    glyphs.buffer.layout.arrangedGlyphs[index]
+func `[]`*(glyphs: GlyphBuffer, index: int): ArrangedGlyph {.inline.} =
+  if glyphs.packed.isEmpty:
+    glyphs.layout.arrangedGlyphs[index]
   else:
-    glyphs.buffer.packed.unsafeGet().packedGlyphAt(index)
+    glyphs.packed.unsafeGet().packedGlyphAt(index)
 
-func `[]`*(glyphs: ReadableGlyphs, index: BackwardsIndex): ArrangedGlyph {.inline.} =
+func `[]`*(glyphs: ArrangedGlyphs, index: int): ArrangedGlyph {.inline.} =
+  glyphs.buffer[index]
+
+func `[]`*(glyphs: ArrangedGlyphs, index: BackwardsIndex): ArrangedGlyph {.inline.} =
   glyphs[glyphs.len - int(index)]
 
-iterator pairs*(glyphs: ReadableGlyphs): (int, ArrangedGlyph) =
+func `[]`*(glyphs: GlyphBuffer, index: BackwardsIndex): ArrangedGlyph {.inline.} =
+  glyphs[glyphs.len - int(index)]
+
+iterator pairs*(glyphs: ArrangedGlyphs): (int, ArrangedGlyph) =
   for i in 0 ..< glyphs.len:
     yield (i, glyphs[i])
 
-iterator items*(glyphs: ReadableGlyphs): ArrangedGlyph =
+iterator pairs*(glyphs: GlyphBuffer): (int, ArrangedGlyph) =
+  for i in 0 ..< glyphs.len:
+    yield (i, glyphs[i])
+
+iterator items*(glyphs: ArrangedGlyphs): ArrangedGlyph =
+  for _, glyph in glyphs:
+    yield glyph
+
+iterator items*(glyphs: GlyphBuffer): ArrangedGlyph =
   for _, glyph in glyphs:
     yield glyph
 

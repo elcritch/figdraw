@@ -103,10 +103,6 @@ proc layoutFields(data: var GlyphArrangementData): var FigTextLayout {.inline.} 
 template arrangedGlyphs*(data: var GlyphArrangementData): untyped =
   data.textLayout().arrangedGlyphs
 
-iterator items*(glyphs: ArrangedGlyphs): ArrangedGlyph =
-  for _, glyph in figdraw_native_abi.pairs(glyphs):
-    yield glyph
-
 include ./common/textlayoutfields
 
 proc systemDefaultFontNames*(role = sfrSans): seq[string] {.inline.} =

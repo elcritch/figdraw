@@ -180,6 +180,7 @@
     {"source": "../common/fonttypes.nim", "name": "arrangedGlyphs="},
     {"source": "../common/fonttypes.nim", "name": "arrangedGlyph"},
     {"source": "../common/fonttypes.nim", "name": "arrangedGlyphStorageBytes"},
+    {"source": "../common/fonttypes.nim", "name": "capacity"},
     {"source": "../common/fonttypes.nim", "name": "shareGlyphArrangement"},
     {"source": "../common/fonttypes.nim", "name": "textLayout"},
     {"source": "../common/fonttypes.nim", "name": "textLayout="},

@@ -8,6 +8,8 @@
   layouts](docs/glyph_layouts.md) for the read and edit APIs and benchmarks.
 - Draw cached software images without allocating a sampler per image, and
   skip tint interpolation when all four corners use the same color.
+- Require Binny 0.16.0 and Nim 2.4.4 for native library builds. Expose packed
+  glyph reads and copy-on-write edits through the native bindings.
 - Remove fractional glyph positioning, atlas shifts and rasterized offset
   variants. Axis-aligned glyph images snap to device pixels. Shaped advances,
   hinting and LCD filtering are unchanged.

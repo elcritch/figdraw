@@ -378,7 +378,14 @@ suite "native dynlib API":
         bytes = frozen.arrangedGlyphStorageBytes()
       require bytes < layout.arrangedGlyphStorageBytes()
       check frozen.arrangedGlyphs.len == 96
+      check frozen.arrangedGlyphs.capacity == 96
       check frozen.arrangedGlyphs[32].pos.x == 96
+      check frozen.arrangedGlyphs[^1].pos.x == 285
+      var index = 0
+      for glyph in frozen.arrangedGlyphs:
+        check glyph.pos.x == float32(index * 3)
+        inc index
+      check index == 96
 
       var edited = frozen
       edited.lines = @[0 .. 47, 48 .. 95]

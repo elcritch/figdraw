@@ -64,8 +64,8 @@ feature "vulkan":
 feature "metal":
   requires "gh:elcritch/metalx >= 0.4.4"
 feature "sharedlib":
-  requires "nim >= 2.4.2"
-  requires "gh:elcritch/binny >= 0.14.1"
+  requires "nim >= 2.4.4"
+  requires "gh:elcritch/binny >= 0.16.0"
   requires "gh:nimbase/harfnim >= 0.4.0"
 
 when defined(feature.figdraw.sharedlib):
