@@ -2,6 +2,7 @@
 
 ## 0.56.0
 
+- Release Metal host views, layers, and drawable surfaces when macOS windows close.
 - Compact frozen glyph arrangements with shared templates and explicit
   horizontal positions. The renderer reads glyphs by value. For callers that
   need a sequence, use `@(layout.arrangedGlyphs)`. See [retained glyph

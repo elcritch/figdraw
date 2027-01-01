@@ -49,3 +49,59 @@ when UseMetalBackend:
             let second = ctx.renderDeferred()
             check not second.isNil
             check second.borrow != first.borrow
+
+  when defined(macosx) and not defined(ios):
+    import std/[monotimes, times]
+    import darwin/app_kit
+    import darwin/foundation/[nsdate, nsgeometry, nsrunloop]
+    import figdraw/windowing/siwinmetal
+
+    type CATransaction = ptr object of NSObject
+    proc flush(t: typedesc[CATransaction]) {.objc: "flush".}
+
+    proc objc_initWeak(location: ptr pointer, value: pointer): pointer {.importc, cdecl.}
+    proc objc_storeWeak(location: ptr pointer, value: pointer): pointer {.importc, cdecl.}
+    proc objc_loadWeak(location: ptr pointer): pointer {.importc, cdecl.}
+    proc objc_destroyWeak(location: ptr pointer) {.importc, cdecl.}
+
+    suite "Metal window ownership":
+      test "closing the Cocoa window releases its Metal view and layer":
+        let device = fromRetained(MTLCreateSystemDefaultDevice())
+        if device.isNil:
+          skip()
+        else:
+          var view, layer: pointer
+          discard objc_initWeak(addr view, nil)
+          discard objc_initWeak(addr layer, nil)
+          defer:
+            objc_destroyWeak(addr layer)
+            objc_destroyWeak(addr view)
+          withAutoreleasePool:
+            discard NSApplication.sharedApplication()
+            let window = fromRetained(
+              NSWindow.alloc().initWithContentRect(
+                NSMakeRect(0, 0, 32, 32), NSWindowStyleMaskBorderless,
+                NsBackingStoreBuffered, false,
+              )
+            )
+            require not window.isNil
+            window.borrow.setReleasedWhenClosed(false)
+            let handle = attachMetalLayerToWindowPtr(
+              cast[pointer](window.borrow), 32, 32, device.borrow
+            )
+            require not handle.hostView.isNil
+            require not handle.layer.isNil
+            discard objc_storeWeak(addr view, cast[pointer](handle.hostView))
+            discard objc_storeWeak(addr layer, cast[pointer](handle.layer))
+            window.borrow.close()
+          # Core Animation can keep the layer until it commits the view removal.
+          let deadline = getMonoTime() + initDuration(seconds = 5)
+          while getMonoTime() < deadline:
+            withAutoreleasePool:
+              CATransaction.flush()
+              if objc_loadWeak(addr view).isNil and objc_loadWeak(addr layer).isNil:
+                break
+              NSRunLoop.current().runUntilDate(NSDate.withTimeIntervalSinceNow(0.01))
+          withAutoreleasePool:
+            check objc_loadWeak(addr view).isNil
+            check objc_loadWeak(addr layer).isNil

@@ -162,12 +162,14 @@ when (UseMetalBackend or UseVulkanBackend) and defined(macosx):
     ##
     ## Windowing code still owns the window; FigDraw only wires a host view + layer.
     result.hostView = attachMetalHostView(cocoaWindow(window))
+    result.hostView.release()
     result.layer = CAMetalLayer.alloc().init()
     result.layer.setDevice(device)
     result.layer.setPixelFormat(pixelFormat)
     result.layer.setOpaque(true)
     result.layer.setPresentsWithTransaction(presentsWithTransaction)
     result.hostView.setLayer(result.layer)
+    result.layer.release()
     result.syncMetalLayer(window)
 
   proc updateMetalLayer*(handle: MetalLayerHandle, window: Window) =

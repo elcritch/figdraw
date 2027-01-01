@@ -125,6 +125,8 @@ proc attachMetalLayerToWindowPtr*(
   else:
     let window = cast[NSWindow](windowPtr)
     result.hostView = attachMetalHostView(window)
+    # The window's view hierarchy owns the host view after attachment.
+    result.hostView.release()
     result.layer = CAMetalLayer.alloc().init()
   result.layer.setDevice(device)
   result.layer.setPixelFormat(pixelFormat)
@@ -133,7 +135,9 @@ proc attachMetalLayerToWindowPtr*(
   when defined(ios):
     result.layer.updateDrawableSize(backingWidth, backingHeight)
   else:
+    # The host view retains the layer.
     result.hostView.setLayer(result.layer)
+    result.layer.release()
     result.hostView.setLayerContentsPlacement(LayerContentsPlacementTopLeft)
     withoutLayerActions:
       let bounds = result.hostView.bounds()
