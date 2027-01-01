@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.56.0
 
 - Compact frozen glyph arrangements with shared templates and explicit
   horizontal positions. The renderer reads glyphs by value. For callers that
