@@ -38,9 +38,15 @@ type
 
 proc decompose*(arrangement: GlyphArrangementData): seq[GlyphRecord] =
   result = newSeq[GlyphRecord](arrangement.arrangedGlyphs.len)
-  for index, glyph in arrangement.arrangedGlyphs:
-    result[index].glyph = glyph
-    result[index].selection = arrangement.selectionRects[index]
+  # Index the borrowed storage. Capturing it as an iterator argument can
+  # copy the expanded layout under ARC.
+  for index in 0 ..< result.len:
+    result[index].glyph = arrangement.arrangedGlyphs[index]
+    result[index].selection =
+      if index < arrangement.selectionRects.len:
+        arrangement.selectionRects[index]
+      else:
+        result[index].glyph.rect
     result[index].visualKey = index.float64
   for spanIndex, span in arrangement.spans:
     for glyphIndex in span:

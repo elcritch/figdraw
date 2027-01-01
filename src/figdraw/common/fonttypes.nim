@@ -100,6 +100,12 @@ type
     imageOffset*: Vec2 ## Offset from baseline top-left to the raster image origin.
     rect*: Rect
 
+proc `==`*(a, b: FontId): bool {.borrow.}
+
+proc `==`*(a, b: FontGlyphId): bool {.borrow.}
+
+include ./packedglyphs
+
 type
   Utf8RunesData = object
     text: string
@@ -123,12 +129,23 @@ type
   FigTextLayout* = TextLayout[ArrangedGlyph, Utf8Runes, Vec2, Rect]
     ## Shared geometry and source storage specialized for FigDraw glyphs.
 
+  GlyphBuffer = object
+    ## Indexed glyph records. An expanded builder and a packed snapshot have
+    ## the same read interface. Only the builder has editable glyphs.
+    layout: FigTextLayout
+    packed: Box[PackedGlyphs]
+
   GlyphArrangementData* = object
     ## Glyph and span storage shared between copies of a `GlyphArrangement`.
-    textLayout*: FigTextLayout
+    records: GlyphBuffer
     spans*: seq[Slice[int]] ## The (start, stop) of the spans in the text.
     fonts*: seq[GlyphFont] ## The font for each span.
     spanColors*: seq[Fill] ## The fill for each span.
+
+  ArrangedGlyphs* = object
+    ## A read-only snapshot that keeps the immutable owner alive when saved
+    ## or captured by an iterator. Copying it only increments a reference count.
+    storage: Box[GlyphArrangementData]
 
   GlyphArrangement* = object
     ## Views retain immutable complete layouts; owners never retain their views.
@@ -136,7 +153,7 @@ type
     ## Glyph, rune and span storage is boxed: copying an arrangement costs a
     ## refcount increment, and the field accessors copy the storage only when
     ## a shared arrangement is written through a `var`.
-    storage: Box[GlyphArrangementData]
+    records: ArrangedGlyphs
     shared*: Box[GlyphArrangement] ## Immutable owner for a glyph-range view.
     viewGlyphStart*: uint32 ## Inclusive glyph offset in `shared`.
     viewGlyphEnd*: uint32 ## Exclusive glyph offset in `shared`.
@@ -187,22 +204,20 @@ template runeCount(runes: Utf8Runes): int =
 
 func glyphData*(arrangement: GlyphArrangement): lent GlyphArrangementData {.inline.} =
   ## Borrows the shared glyph storage; an empty arrangement reads as empty.
-  if arrangement.storage.isEmpty:
+  if arrangement.records.storage.isEmpty:
     {.cast(gcsafe), cast(noSideEffect).}:
       return emptyGlyphArrangementData
-  arrangement.storage.unsafeGet()
+  arrangement.records.storage.unsafeGet()
 
 proc edit*(arrangement: var GlyphArrangement): var GlyphArrangementData {.inline.} =
   ## Copy-on-write access for in-place changes, such as
   ## `arrangement.edit().spans.add span`. Copies the storage first when other
   ## arrangements share it. Field getters never copy; they are read-only.
-  arrangement.storage.mget()
+  arrangement.records.storage.mget()
 
 func sameGlyphStorage*(a, b: GlyphArrangement): bool {.inline.} =
   ## True when both arrangements share one storage snapshot. O(1).
-  if a.storage.isEmpty or b.storage.isEmpty:
-    return a.storage.isEmpty and b.storage.isEmpty
-  unsafeAddr(a.glyphData()) == unsafeAddr(b.glyphData())
+  a.records.storage.sameBox(b.records.storage)
 
 proc initGlyphArrangement*(
     textLayout: sink FigTextLayout = FigTextLayout(),
@@ -213,21 +228,170 @@ proc initGlyphArrangement*(
 ): GlyphArrangement =
   ## Builds a complete arrangement that owns its glyph storage.
   GlyphArrangement(
-    storage: box(
-      GlyphArrangementData(
-        textLayout: textLayout, spans: spans, fonts: fonts, spanColors: spanColors
+    records: ArrangedGlyphs(
+      storage: box(
+        GlyphArrangementData(
+          records: GlyphBuffer(layout: textLayout),
+          spans: spans,
+          fonts: fonts,
+          spanColors: spanColors,
+        )
       )
     ),
     contentHash: contentHash,
   )
 
+template arrangedGlyphs*(data: GlyphArrangementData): untyped =
+  data.records
+
+template arrangedGlyphs*(arrangement: GlyphArrangement): untyped =
+  ## Records of a complete layout. Read glyph-range views with arrangedGlyph().
+  arrangement.records
+
+type ReadableGlyphs = ArrangedGlyphs | GlyphBuffer
+
+func buffer(glyphs: ArrangedGlyphs): lent GlyphBuffer {.inline.} =
+  if glyphs.storage.isEmpty:
+    {.cast(gcsafe), cast(noSideEffect).}:
+      return emptyGlyphArrangementData.records
+  glyphs.storage.unsafeGet().records
+
+func buffer(glyphs: GlyphBuffer): lent GlyphBuffer {.inline.} =
+  glyphs
+
+func len*(glyphs: ReadableGlyphs): int {.inline.} =
+  if glyphs.buffer.packed.isEmpty:
+    glyphs.buffer.layout.arrangedGlyphs.len
+  else:
+    glyphs.buffer.packed.unsafeGet().entries.len
+
+func capacity*(glyphs: ReadableGlyphs): int {.inline.} =
+  ## Slots in the record array. Use arrangedGlyphStorageBytes for allocation size.
+  if glyphs.buffer.packed.isEmpty:
+    glyphs.buffer.layout.arrangedGlyphs.capacity
+  else:
+    glyphs.buffer.packed.unsafeGet().entries.capacity
+
+proc arrangedGlyphStorageBytes*(arrangement: GlyphArrangement): int =
+  ## Requested allocation bytes for this owner's arranged glyph storage.
+  ## Includes array capacities and payload headers, excluding allocator rounding.
+  ## Range views and legacy layouts have no glyph record storage of their own.
+  let glyphs = addr arrangement.glyphData().records
+  if glyphs.packed.isEmpty:
+    glyphs.layout.arrangedGlyphs.seqStorageBytes()
+  else:
+    glyphs.packed.unsafeGet().storageBytes()
+
+func low*(glyphs: ReadableGlyphs): int {.inline.} =
+  0
+
+func high*(glyphs: ReadableGlyphs): int {.inline.} =
+  glyphs.len - 1
+
+func `[]`*(glyphs: ReadableGlyphs, index: int): ArrangedGlyph {.inline.} =
+  if glyphs.buffer.packed.isEmpty:
+    glyphs.buffer.layout.arrangedGlyphs[index]
+  else:
+    glyphs.buffer.packed.unsafeGet().packedGlyphAt(index)
+
+func `[]`*(glyphs: ReadableGlyphs, index: BackwardsIndex): ArrangedGlyph {.inline.} =
+  glyphs[glyphs.len - int(index)]
+
+iterator pairs*(glyphs: ReadableGlyphs): (int, ArrangedGlyph) =
+  for i in 0 ..< glyphs.len:
+    yield (i, glyphs[i])
+
+iterator items*(glyphs: ReadableGlyphs): ArrangedGlyph =
+  for _, glyph in glyphs:
+    yield glyph
+
+func `[]`*[A, B: int | BackwardsIndex](
+    glyphs: ReadableGlyphs, bounds: HSlice[A, B]
+): seq[ArrangedGlyph] =
+  let
+    first = (when A is BackwardsIndex: glyphs.len - int(bounds.a)
+    else: bounds.a)
+    last = (when B is BackwardsIndex: glyphs.len - int(bounds.b)
+    else: bounds.b)
+  result = newSeq[ArrangedGlyph](max(0, last - first + 1))
+  for i in 0 ..< result.len:
+    result[i] = glyphs[first + i]
+
+func `@`*(glyphs: ReadableGlyphs): seq[ArrangedGlyph] =
+  ## Materializes an editable sequence.
+  result = newSeq[ArrangedGlyph](glyphs.len)
+  for i, glyph in glyphs:
+    result[i] = glyph
+
+func `==`*(a, b: ArrangedGlyphs): bool =
+  if not a.buffer.packed.isEmpty and a.buffer.packed.sameBox(b.buffer.packed):
+    return true
+  if a.len != b.len:
+    return false
+  for i, glyph in a:
+    if glyph != b[i]:
+      return false
+  true
+
+func `==`*(a: ArrangedGlyphs, b: openArray[ArrangedGlyph]): bool =
+  if a.len != b.len:
+    return false
+  for i, glyph in a:
+    if glyph != b[i]:
+      return false
+  true
+
+func `==`*(a: openArray[ArrangedGlyph], b: ArrangedGlyphs): bool =
+  b == a
+
+func expandGlyphs(packed: PackedGlyphs): seq[ArrangedGlyph] =
+  result = newSeq[ArrangedGlyph](packed.entries.len)
+  for i in 0 ..< result.len:
+    result[i] = packed.packedGlyphAt(i)
+
+func textLayout*(data: GlyphArrangementData): FigTextLayout =
+  ## Materializes the expanded interchange format for a packed snapshot.
+  result = data.records.layout
+  if not data.records.packed.isEmpty:
+    result.arrangedGlyphs = expandGlyphs(data.records.packed.unsafeGet())
+
+proc textLayout*(data: var GlyphArrangementData): var FigTextLayout {.inline.} =
+  ## Editing the full layout expands glyphs in this copy only.
+  if not data.records.packed.isEmpty:
+    data.records.layout.arrangedGlyphs = expandGlyphs(data.records.packed.unsafeGet())
+    reset(data.records.packed)
+  data.records.layout
+
+template arrangedGlyphs*(data: var GlyphArrangementData): untyped =
+  data.textLayout().arrangedGlyphs
+
+func textLayout*(arrangement: GlyphArrangement): FigTextLayout =
+  arrangement.glyphData().textLayout()
+
+proc `textLayout=`*(arrangement: var GlyphArrangement, value: sink FigTextLayout) =
+  let data = addr arrangement.edit()
+  data.records.layout = value
+  reset(data.records.packed)
+
+proc `arrangedGlyphs=`*(
+    arrangement: var GlyphArrangement, value: sink seq[ArrangedGlyph]
+) =
+  let data = addr arrangement.edit()
+  data.records.layout.arrangedGlyphs = value
+  reset(data.records.packed)
+
+proc `arrangedGlyphs=`*(arrangement: var GlyphArrangement, value: ArrangedGlyphs) =
+  # Preserve the target's geometry and spans. Frozen copies share their pool.
+  if arrangement.records.storage.sameBox(value.storage):
+    return
+  let data = addr arrangement.edit().records
+  data.layout.arrangedGlyphs = value.buffer.layout.arrangedGlyphs
+  data.packed = value.buffer.packed
+
+template layoutFields(data: GlyphArrangementData): untyped =
+  data.records.layout
+
 include ./textlayoutfields
-
-template textLayout*(arrangement: GlyphArrangement): untyped =
-  arrangement.glyphData().textLayout
-
-template `textLayout=`*(arrangement: var GlyphArrangement, value: untyped) =
-  arrangement.edit().textLayout = value
 
 template spans*(arrangement: GlyphArrangement): untyped =
   ## The (start, stop) of the spans in the text.
@@ -471,11 +635,36 @@ proc shareGlyphArrangement*(layout: sink GlyphArrangement): Box[GlyphArrangement
   var owned = move layout
   if not owned.shared.isEmpty:
     raise newException(ValueError, "cannot freeze a glyph-range view")
-  if owned.arrangedGlyphs.len > 0 and
-      (owned.positions.len > 0 or owned.selectionRects.len > 0):
-    # ArrangedGlyph already owns both geometry values. Frozen layouts use it.
-    owned.positions = @[]
-    owned.selectionRects = @[]
+  let data = addr owned.glyphData()
+  if data.records.packed.isEmpty and data.records.layout.arrangedGlyphs.len > 0:
+    let
+      raw = addr data.records.layout
+      packed = packGlyphs(raw.arrangedGlyphs)
+    if not packed.isEmpty:
+      # An alias may still own the builder. Keep just the retained fields,
+      # avoiding a copy-on-write clone of all three large geometry arrays.
+      owned.records.storage = box(
+        GlyphArrangementData(
+          records: GlyphBuffer(
+            layout: FigTextLayout(
+              lines: raw.lines,
+              sourceRunes: raw.sourceRunes,
+              runes: raw.runes,
+              maxSize: raw.maxSize,
+              minSize: raw.minSize,
+              bounding: raw.bounding,
+            ),
+            packed: packed,
+          ),
+          spans: data.spans,
+          fonts: data.fonts,
+          spanColors: data.spanColors,
+        )
+      )
+    elif raw.positions.len > 0 or raw.selectionRects.len > 0:
+      let writable = addr owned.edit().records.layout
+      reset(writable.positions)
+      reset(writable.selectionRects)
   box(move owned)
 
 func glyphCount*(arrangement: GlyphArrangement): int
@@ -561,13 +750,11 @@ proc hash*(id: TypefaceId): Hash {.borrow.}
 proc `==`*(a, b: TypefaceId): bool {.borrow.}
 
 proc hash*(id: FontId): Hash {.borrow.}
-proc `==`*(a, b: FontId): bool {.borrow.}
 
 proc hash*(id: GlyphId): Hash {.borrow.}
 proc `==`*(a, b: GlyphId): bool {.borrow.}
 
 proc hash*(id: FontGlyphId): Hash {.borrow.}
-proc `==`*(a, b: FontGlyphId): bool {.borrow.}
 proc `$`*(id: FontGlyphId): string {.borrow.}
 
 proc hash*(name: FontName): Hash {.borrow.}
@@ -596,14 +783,26 @@ func syntheticFontGlyphId*(fontId: FontId, rune: Rune): FontGlyphId {.inline.} =
   discard fontId
   FontGlyphId(rune.uint32)
 
-func arrangedGlyph*(arrangement: GlyphArrangement, glyphIndex: int): ArrangedGlyph =
-  ## Return a glyph from a complete layout or a shared range view.
+func ownerGlyphData(
+    arrangement: GlyphArrangement
+): lent GlyphArrangementData {.inline.} =
+  # Nim 2.2 can lower an if-expression returning lent data to a borrow of
+  # a temporary copy. Return each borrow directly from its owner.
   if arrangement.shared.isEmpty:
-    arrangement.arrangedGlyphs[glyphIndex]
+    return arrangement.glyphData()
+  arrangement.shared.unsafeGet().glyphData()
+
+func ownerGlyphIndex(arrangement: GlyphArrangement, index: int): int {.inline.} =
+  if arrangement.shared.isEmpty:
+    index
   else:
-    arrangement.shared.unsafeGet().arrangedGlyphs[
-      int(arrangement.viewGlyphStart) + glyphIndex
-    ]
+    int(arrangement.viewGlyphStart) + index
+
+func arrangedGlyph*(
+    arrangement: GlyphArrangement, glyphIndex: int
+): ArrangedGlyph {.inline.} =
+  ## Return a glyph from a complete layout or a shared range view.
+  arrangement.ownerGlyphData().records[arrangement.ownerGlyphIndex(glyphIndex)]
 
 func isGlyphView*(arrangement: GlyphArrangement): bool =
   not arrangement.shared.isEmpty
@@ -659,8 +858,13 @@ func byteSourceIntersects(
 func glyphSource(
     arrangement: GlyphArrangement, glyphIndex: int
 ): GlyphSourceRange {.inline.} =
-  if not arrangement.shared.isEmpty or arrangement.arrangedGlyphs.len > 0:
-    arrangement.arrangedGlyph(glyphIndex).source
+  let
+    data = addr arrangement.ownerGlyphData()
+    index = arrangement.ownerGlyphIndex(glyphIndex)
+  if not data.records.packed.isEmpty:
+    data.records.packed.unsafeGet().packedSourceAt(index)
+  elif data.records.layout.arrangedGlyphs.len > 0:
+    data.records.layout.arrangedGlyphs[index].source
   else:
     GlyphSourceRange(
       runeStart: glyphIndex,
@@ -721,10 +925,15 @@ func glyphCount*(arrangement: GlyphArrangement): int =
     arrangement.runes.len
 
 func rectForGlyph(arrangement: GlyphArrangement, glyphIndex: int): Rect {.inline.} =
-  if not arrangement.shared.isEmpty or arrangement.arrangedGlyphs.len > 0:
-    arrangement.arrangedGlyph(glyphIndex).rect
+  let
+    data = addr arrangement.ownerGlyphData()
+    index = arrangement.ownerGlyphIndex(glyphIndex)
+  if not data.records.packed.isEmpty:
+    data.records.packed.unsafeGet().packedRectAt(index)
+  elif data.records.layout.arrangedGlyphs.len > 0:
+    data.records.layout.arrangedGlyphs[index].rect
   else:
-    arrangement.selectionRects[glyphIndex]
+    data.records.layout.selectionRects[index]
 
 func glyphSourceRange*(
     arrangement: GlyphArrangement, glyphIndex: int
@@ -1002,14 +1211,17 @@ func addSelectionBandsForLine(
 ) =
   let glyphLine = arrangement.normalizedGlyphLine(line)
   if glyphLine.a <= glyphLine.b:
-    let lineBox = arrangement.selectionLineBox(glyphLine)
     var
-      band = rect(0, lineBox.y, 0, lineBox.h)
-      bandActive = false
+      lineBox, band: Rect
+      haveLineBox, bandActive: bool
 
     for glyphIndex in glyphLine:
       let source = arrangement.glyphSource(glyphIndex)
       if source.sourceIntersectsSelection(selectionStart, selectionEnd, sourceKind):
+        # Only decode line geometry for lines that actually intersect.
+        if not haveLineBox:
+          lineBox = arrangement.selectionLineBox(glyphLine)
+          haveLineBox = true
         let selectionRect = arrangement.selectedGlyphRectForRange(
           glyphIndex, selectionStart, selectionEnd, sourceKind
         )
@@ -1079,9 +1291,30 @@ func containsPoint(rect: Rect, point: Vec2): bool {.inline.} =
 
 func glyphIndexAt*(arrangement: GlyphArrangement, point: Vec2): int =
   ## Returns the glyph index at a local text-layout point, or `-1`.
-  for glyphIndex in 0 ..< arrangement.glyphCount():
-    if arrangement.rectForGlyph(glyphIndex).containsPoint(point):
-      return glyphIndex
+  let
+    records = addr arrangement.ownerGlyphData().records
+    first = arrangement.ownerGlyphIndex(0)
+    count = arrangement.glyphCount()
+  if not records.packed.isEmpty:
+    let packed = addr records.packed.unsafeGet()
+    for i in first ..< first + count:
+      let entry = packed.entries[i]
+      if entry.templateId == ExceptionTemplate:
+        if packed[].exceptionAt(entry).rect.containsPoint(point):
+          return i - first
+      else:
+        # Test x before looking up the run. Most glyphs miss horizontally.
+        let
+          key = addr packed.templates[entry.templateId]
+          x = key[].rectLeft(entry.x)
+        if point.x >= x and point.x < x + cast[float32](key.rectW):
+          let y = packed[].runAt(i).rectY
+          if point.y >= y and point.y < y + cast[float32](key.rectH):
+            return i - first
+  else:
+    for glyphIndex in 0 ..< count:
+      if arrangement.rectForGlyph(glyphIndex).containsPoint(point):
+        return glyphIndex
   -1
 
 func sourceRuneRangeAt*(arrangement: GlyphArrangement, point: Vec2): Slice[int] =

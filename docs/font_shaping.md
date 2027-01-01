@@ -48,9 +48,12 @@ backend.
 
 ## Public Data
 
-`GlyphArrangement.arrangedGlyphs` is the canonical placement data. The legacy
-parallel arrays `runes`, `positions`, and `selectionRects` remain populated for
-current callers.
+`GlyphArrangement.arrangedGlyphs` is the canonical placement data. Builders use
+expanded records. Freezing with `shareGlyphArrangement` can compact the
+records and drops redundant positions and selection rectangles. Use
+`arrangedGlyph(i)` and `glyphRect(i)` on owners and range views. See
+[retained glyph layouts](glyph_layouts.md) for indexing, editing, and memory
+measurements.
 
 Important fields:
 
@@ -85,12 +88,15 @@ scale. The shaped glyph id distinguishes feature-dependent output without
 duplicating raster images for fallback chains, decoration, or line-height
 changes.
 
-`GlyphPosition`, yielded by `glyphs(arrangement)`, mirrors the glyph-id-first
-shape used by render code:
+`glyphs(arrangement)` yields independently retained `GlyphPosition` references.
+The renderer and glyph image cache use `glyphValues(arrangement)` to read
+the same fields without a per-glyph heap allocation.
 
 ```nim
 type
-  GlyphPosition* = ref object
+  GlyphPosition* = ref GlyphPositionValue
+  GlyphPositionValue* = object
+    rasterBackend*: GlyphRasterBackend
     fontId*: FontId
     glyphId*: FontGlyphId
     cluster*: uint32
@@ -98,6 +104,7 @@ type
     rune*: Rune
     isWhitespace*: bool
     hinting*: TextHinting
+    lightHinted*: bool
     pos*: Vec2
     imageOffset*: Vec2
     rect*: Rect

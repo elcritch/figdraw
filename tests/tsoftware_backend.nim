@@ -1,7 +1,8 @@
-import std/[hashes, math, unittest, unicode]
+import std/[hashes, math, strutils, unittest, unicode]
 
 when defined(features.figdraw.uirelays):
   import pkg/[chroma, pixie]
+  import thetos/box
   import figdraw/[figbackend, fignodes, figrender]
   import figdraw/software/context
   import figdraw/software/windowing
@@ -339,6 +340,36 @@ when defined(features.figdraw.uirelays):
       renderer.renderFrame(nodes, vec2(64, 64), clearColor = color(0, 0, 0, 0))
       for glyph in layout.glyphs():
         check ctx.hasImage(glyph.hash())
+
+    test "packed glyphs render the same pixels as expanded glyphs":
+      let
+        face = loadTypeface("data/Ubuntu.ttf")
+        font = FigFont(typefaceId: face, size: 15)
+        bounds = rect(0, 0, 240, 160)
+        expanded = typesetForMeasurement(
+          bounds,
+          [
+            (fs(font), "AV office A\u0301 שלום   ".repeat(9)),
+            (fs(font, fill(rgba(40, 60, 120, 255))), "Wrapping café"),
+          ],
+          minContent = false,
+          wrap = true,
+        )
+        owner = shareGlyphArrangement(expanded)
+        ctx = newSoftwareContext()
+        renderer = newFigRenderer(ctx)
+      check owner.unsafeGet().arrangedGlyphStorageBytes() <
+        expanded.arrangedGlyphStorageBytes()
+      proc render(layout: GlyphArrangement): Image =
+        var nodes = newRenders()
+        discard nodes.addRoot(
+          0.ZLevel, Fig(kind: nkText, screenBox: bounds, textLayout: layout)
+        )
+        renderer.renderFrame(nodes, vec2(240, 160), clearColor = color(0, 0, 0, 0))
+        ctx.capture()
+
+      let expected = render(expanded)
+      check expected.data == render(owner.unsafeGet()).data
 
     test "invalid scale and unbalanced stacks raise clear errors":
       expect ValueError:
