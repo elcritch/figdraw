@@ -129,7 +129,7 @@ type
   FigTextLayout* = TextLayout[ArrangedGlyph, Utf8Runes, Vec2, Rect]
     ## Shared geometry and source storage specialized for FigDraw glyphs.
 
-  GlyphBuffer = object
+  GlyphBuffer* = object
     ## Indexed glyph records. An expanded builder and a packed snapshot have
     ## the same read interface. Only the builder has editable glyphs.
     layout: FigTextLayout
@@ -241,10 +241,10 @@ proc initGlyphArrangement*(
     contentHash: contentHash,
   )
 
-template arrangedGlyphs*(data: GlyphArrangementData): untyped =
+func arrangedGlyphs*(data: GlyphArrangementData): lent GlyphBuffer {.inline.} =
   data.records
 
-template arrangedGlyphs*(arrangement: GlyphArrangement): untyped =
+func arrangedGlyphs*(arrangement: GlyphArrangement): lent ArrangedGlyphs {.inline.} =
   ## Records of a complete layout. Read glyph-range views with arrangedGlyph().
   arrangement.records
 

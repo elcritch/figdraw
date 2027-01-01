@@ -6,6 +6,7 @@ when defined(useNativeDynlib):
   import std/[os, strutils, tempfiles]
   import pkg/chroma as chroma
   import pkg/vmath as vmath
+  from thetos/box import unsafeGet
   import figdraw/extras/systemfonttypes as systemfonttypes
   from figdraw/common/fonttypes import nil
   import figdraw
@@ -362,6 +363,31 @@ suite "native dynlib API":
         check "harfnim-shaping" in textBackendFeatures()
         for glyph in arrangement.arrangedGlyphs:
           check glyph.rasterBackend == GlyphRasterBackend.Harfnim
+
+    test "packed glyph layouts support reads and copy-on-write edits across the ABI":
+      var glyphs = newSeq[ArrangedGlyph](96)
+      for i, glyph in glyphs.mpairs:
+        glyph.pos.x = float32(i * 3)
+        glyph.rect = rect(glyph.pos.x, 0, 3, 10)
+      let
+        layout = initGlyphArrangement(
+          FigTextLayout(lines: @[0 .. 95], arrangedGlyphs: move glyphs)
+        )
+        owner = shareGlyphArrangement(layout)
+        frozen = owner.unsafeGet()
+        bytes = frozen.arrangedGlyphStorageBytes()
+      require bytes < layout.arrangedGlyphStorageBytes()
+      check frozen.arrangedGlyphs.len == 96
+      check frozen.arrangedGlyphs[32].pos.x == 96
+
+      var edited = frozen
+      edited.lines = @[0 .. 47, 48 .. 95]
+      check edited.lines.len == 2
+      check frozen.lines.len == 1
+      check edited.arrangedGlyphStorageBytes() == bytes
+      edited.edit().arrangedGlyphs[32].pos.x = 100
+      check edited.arrangedGlyphs[32].pos.x == 100
+      check frozen.arrangedGlyphs[32].pos.x == 96
 
     test "uses direct UTF-8 constructors with shared Rune and sink string arguments":
       let

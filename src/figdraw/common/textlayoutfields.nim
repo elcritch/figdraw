@@ -4,10 +4,6 @@
 # through a `var` arrangement. Setters and `edit()` are copy-on-write: they
 # unshare the storage first when other arrangements share it.
 
-when not declared(layoutFields):
-  template layoutFields(data: GlyphArrangementData): untyped =
-    data.textLayout
-
 template lines*(arrangement: GlyphArrangement): untyped =
   arrangement.glyphData().layoutFields.lines
 
@@ -82,13 +78,3 @@ template minSize*(data: GlyphArrangementData): untyped =
 
 template bounding*(data: GlyphArrangementData): untyped =
   data.layoutFields.bounding
-
-when not declared(ArrangedGlyphs):
-  template arrangedGlyphs*(arrangement: GlyphArrangement): untyped =
-    arrangement.glyphData().layoutFields.arrangedGlyphs
-
-  template `arrangedGlyphs=`*(arrangement: var GlyphArrangement, value: untyped) =
-    arrangement.edit().layoutFields.arrangedGlyphs = value
-
-  template arrangedGlyphs*(data: GlyphArrangementData): untyped =
-    data.layoutFields.arrangedGlyphs

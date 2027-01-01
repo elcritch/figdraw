@@ -1,6 +1,6 @@
 ## FigDraw conveniences over the generated native ABI and shared Nim types.
 
-import std/[hashes, macros, options, tables, unicode]
+import std/[hashes, importutils, macros, options, tables, unicode]
 import pkg/bumpy as bumpy
 import pkg/chroma as chroma
 from pkg/pixie import Image
@@ -88,6 +88,24 @@ macro exportNativeIndexers(indexers: typed): untyped =
 exportNativeIndexers(figdraw_native_abi.`[]`)
 
 export initSystemTypefaceFile, initSystemTypeface
+
+# Binny generates matching declarations for these boxed types. Field-style
+# geometry access goes through the generated glyphData() and edit() functions.
+privateAccess(GlyphArrangementData)
+privateAccess(GlyphBuffer)
+
+func layoutFields(data: GlyphArrangementData): lent FigTextLayout {.inline.} =
+  data.records.layout
+
+proc layoutFields(data: var GlyphArrangementData): var FigTextLayout {.inline.} =
+  data.records.layout
+
+template arrangedGlyphs*(data: var GlyphArrangementData): untyped =
+  data.textLayout().arrangedGlyphs
+
+iterator items*(glyphs: ArrangedGlyphs): ArrangedGlyph =
+  for _, glyph in figdraw_native_abi.pairs(glyphs):
+    yield glyph
 
 include ./common/textlayoutfields
 
